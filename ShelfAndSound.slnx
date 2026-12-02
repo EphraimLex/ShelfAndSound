@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/ShelfAndSound.Api/ShelfAndSound.Api.csproj" />
+  <Project Path="tests/ShelfAndSound.IntegrationTests/ShelfAndSound.IntegrationTests.csproj" />
+  <Project Path="tests/ShelfAndSound.UnitTests/ShelfAndSound.UnitTests.csproj" />
+</Solution>
