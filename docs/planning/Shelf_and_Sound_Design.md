@@ -80,6 +80,26 @@ erDiagram
     LOAN ||--o| EXPIRY_NOTICE : triggers
 ~~~
 
+#### How to read the diagram
+
+ER stands for **entity–relationship**. Each box represents a kind of record, such as a book or a loan. Each line connects two kinds of records. To read a line, start at one box and look at the symbols beside the **other** box. For example, start at `BOOK` and follow *contains* to `CHAPTER`. The bar and three-pronged fork beside `CHAPTER` mean that each book contains **one or more chapters**.
+
+| Symbols beside a box | How many records? |
+|---|---|
+| Two bars | Exactly one |
+| Circle and bar | Zero or one |
+| Circle and fork (crow’s foot) | Zero or more |
+| Bar and fork | One or more |
+
+| Relationship | Read in one direction | Read in the other direction |
+|---|---|---|
+| User and loan | A user can have zero or more loans. A new member starts with zero. | Each loan belongs to exactly one user. |
+| Book and loan | A book can appear in zero or more loans. | Each loan is for exactly one book. |
+| Book and chapter | A book contains one or more chapters. | Each chapter belongs to exactly one book. |
+| Loan and expiry notice | A loan can trigger zero or one expiry notice. A timely return generates zero. | Each expiry notice refers to exactly one loan. |
+
+**Why does a loan have its own box?** Imagine two members borrow *The Harbour*. The database stores one book record and two loan records. Each loan identifies the member and has its own due date. When one member returns the book, that loan ends and the other member can keep reading.
+
 | Entity | Key data and constraints |
 |---|---|
 | User | Identity user ID and account details. Identity manages roles. |
