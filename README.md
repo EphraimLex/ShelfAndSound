@@ -18,7 +18,7 @@ The ASP.NET Core Web API and React client are set up. The planning documents des
 - [Task specification](docs/planning/Shelf_and_Sound_Task_Specification.md) – requirements and lending rules.
 - [Application design](docs/planning/Shelf_and_Sound_Design.md) – architecture and project structure.
 - [Wireframe](docs/planning/Shelf_and_Sound_Wireframe.html) – planned screens. Open the downloaded HTML file in a browser to view it.
-- [Sitemap](docs/planning/sitemap.md) – shows how visitors, members and librarians navigate the library.
+- [Sitemap](docs/planning/Sitemap.md) – shows how visitors, members and librarians navigate the library.
 
 ## Author
 
