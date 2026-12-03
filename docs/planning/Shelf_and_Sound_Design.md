@@ -76,7 +76,7 @@ The browser sends the requested book and chapter identifiers. The API obtains th
 erDiagram
     USER ||--o{ LOAN : holds
     BOOK ||--o{ LOAN : concerns
-    BOOK ||--o{ CHAPTER : contains
+    BOOK ||--|{ CHAPTER : contains
     LOAN ||--o| EXPIRY_NOTICE : triggers
 ~~~
 
