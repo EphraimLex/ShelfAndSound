@@ -1,10 +1,12 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using ShelfAndSound.Api.Models;
 
 namespace ShelfAndSound.Api.Data;
 
-// Represents a session with the Shelf & Sound database.
-public class ShelfAndSoundDbContext : DbContext
+// Represents a session with the database for catalogue books and member accounts.
+public class ShelfAndSoundDbContext : IdentityDbContext<IdentityUser>
 {
    // Dependency injection supplies the options configured in Program.cs.
    public ShelfAndSoundDbContext(DbContextOptions<ShelfAndSoundDbContext> options)
