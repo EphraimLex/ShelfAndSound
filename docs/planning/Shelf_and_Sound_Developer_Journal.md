@@ -1,6 +1,6 @@
 # Shelf & Sound · A developer’s journal
 
-**Ephraim Hakizimana · Days 1–4 · Updated 7 December 2026**
+**Ephraim Hakizimana · Days 1–9 · Updated 10 December 2026**
 
 If I reopen Shelf & Sound months from now, the quickest way to recover my place is to run the public catalogue from **Day 3**, then repeat the two-reader experiment from **Day 4**. Together they exercise the React client, the API, SQL Server and a real browser session.
 
@@ -121,8 +121,263 @@ WHERE NormalizedEmail = 'READER2@EXAMPLE.COM';
 
 Read this query from the table outward. `FROM` selects the Identity users table. `WHERE` keeps rows matching this account’s normalized email. `COUNT(*)` counts those rows, and `AS AccountCount` labels the result. We observed **1** after the rejected registration. We used SQL for this one-time inspection because it answered the question without changing the C# backend.
 
+## Day 5 — Assign roles and verify librarian-only access
+
+### Establish the starting state
+
+In SQL Server Object Explorer we confirmed that ShelfAndSoundDb contained dbo.AspNetRoles and dbo.AspNetUserRoles. The first table defines the available roles. The second links a specific user ID to a role ID. The role table was initially empty.
+
+### Configure the API
+
+1. In Program.cs add `.AddRoles<IdentityRole>()` before `.AddEntityFrameworkStores<ShelfAndSoundDbContext>()`. In Data/IdentityRoleSetup.cs create a service scope and resolve RoleManager<IdentityRole>. For Member and Librarian, call RoleExistsAsync before CreateAsync, checking the result for errors. Call `await IdentityRoleSetup.InitializeAsync(app);` immediately after building the application.
+2. Run the API, query the role counts, then restart and repeat. Each role appeared once. During debugging we verified the running context targeted localhost\SQLEXPRESS and ShelfAndSoundDb. A breakpoint before the role-creation loop pauses startup. Continue with F5 before rerunning the query.
+3. In Data/MemberUserStore.cs override CreateAsync. Look up the MEMBER role ID, add the new user/role link to the context and let the base store save the account and link together. Register this store using AddUserStore<MemberUserStore>() after the EF store registration. The server chooses Member for new registrations.
+4. Register a separate librarian test account normally. Query its ID, then set DevelopmentAccounts:LibrarianUserId in the API project's local User Secrets. In IdentityRoleSetup, after creating the roles, use a Development environment check, FindByIdAsync, IsInRoleAsync and AddToRoleAsync to grant Librarian to the selected account. Restart and sign in again to obtain a cookie with the updated role.
+5. Map GET /api/librarian/access in Program.cs and apply `.RequireAuthorization(policy => policy.RequireRole("Librarian"))`. Its successful response contains the message “Librarian access granted.” Keep GET /api/books public.
+
+### Verify the database
+
+```sql
+SELECT u.Email, r.Name AS RoleName
+FROM dbo.AspNetUsers AS u
+LEFT JOIN dbo.AspNetUserRoles AS ur ON ur.UserId = u.Id
+LEFT JOIN dbo.AspNetRoles AS r ON r.Id = ur.RoleId
+ORDER BY u.Email, r.Name;
+```
+
+The librarian initially had Member alone. After backend assignment the same account had Member and Librarian. reader3@example.com and reader4@example.com had Member. Earlier accounts reader@example.com and reader2@example.com showed NULL because registration had preceded automatic assignment. Use reader3@example.com for the repeatable ordinary-member test.
+
+### Replay the Postman checks
+
+Use https://localhost:7065. For the visitor checks, remove localhost's Identity cookie and select No Auth. To switch accounts, POST the account email and password as raw JSON to /api/auth/login?useCookies=true. After a successful login, send the protected GET using the cookie. GET /api/auth/manage/info can confirm which account Postman is using.
+
+| Session | Request | Recorded status |
+|---|---|---|
+| Signed-out visitor | GET /api/librarian/access | 401 Unauthorized |
+| Signed-in account without Librarian | GET /api/librarian/access | 403 Forbidden |
+| Librarian | GET /api/librarian/access | 200 OK |
+| Signed-out visitor | GET /api/books | 200 OK |
+
+The 403 was reported and the member criterion was checked on the board. The email in that particular cookie was not separately recorded. The SQL result establishes reader3 as an ordinary Member for a repeat test.
+
+### Registration form refinement
+
+ReaderAccount.jsx gained a Show password checkbox. After a weak registration password, retain the email, clear the password and display the API validation messages. After successful registration, clear both fields so the visitor can sign in later. These updates supersede the corresponding Day 4 form behaviour.
+
 ## Where to resume
 
-Day 4’s four acceptance checks passed. Day 5 is planned for assigning roles and testing librarian-only access. A signed-in reader establishes identity. The next experiment asks whether that reader and a librarian receive the appropriate outcomes when they request the same protected operation.
+The role check is complete. Displaying an actual database title in React is still a separate Week 1 milestone. Include this Day 5 chapter with the role changes in the repository commit.
 
-For each future day, record the starting state, files changed, decisions and reasons, steps to reproduce, actual test results, and remaining work. Add the Git commit when available. That gives the next visit both a narrative to understand and a precise version of the code to run.
+
+## Day 6 — Catalogue management and search
+
+### Sign in as the librarian in Postman
+
+Postman and the browser running React each keep their own cookies. When testing the API in Postman, sign in through Postman so its subsequent requests carry the librarian’s Identity cookie.
+
+1. Start the API in Visual Studio. In Postman, open the existing **POST** request to `https://localhost:7065/api/auth/login?useCookies=true`.
+2. Select **Body → raw → JSON**. Replace both placeholders below with the credentials for the existing librarian test account.
+
+   ```json
+   {
+     "email": "<librarian email>",
+     "password": "<librarian password>"
+   }
+   ```
+
+3. Click **Send**. Expect **200 OK**. Postman stores the login cookie and sends it automatically on subsequent requests to this API.
+4. To check which account is active, send **GET** `https://localhost:7065/api/auth/manage/info` and check the returned email. To verify its role, send **GET** `https://localhost:7065/api/librarian/access`. Expect **200 OK** and “Librarian access granted.” A **401** means the request has no valid sign-in cookie. A **403** means the signed-in account lacks the Librarian role.
+
+### Add a sample book and verify it
+
+1. In a separate Postman tab, choose **POST** and enter `https://localhost:7065/api/books`. Select **Body → raw → JSON** and enter the sample below.
+
+   ```json
+   {
+     "title": "The Harbour",
+     "author": "M. Lind"
+   }
+   ```
+
+2. Click **Send** once. Expect **201 Created**. Copy the generated book ID from the response.
+3. Open the existing **GET** request for `https://localhost:7065/api/books` and click **Send**. Check that the list contains *The Harbour* by M. Lind with the same ID. Tick Task 1 after this check succeeds.
+
+**Progress recorded so far.** Before adding the sample book, the catalogue returned **200 OK** with an empty list (`[]`). The librarian subsequently added the book and verified its ID in the catalogue.
+
+### Catalogue editing and archiving
+
+POST and PUT share SaveBookRequest. A librarian updated *The Harbour* to display M. A. Lind and saved Lind as its AuthorSortName. PUT returns 200 OK with the saved details. DELETE archives a book by setting ArchivedAt in UTC. The archive test book disappeared from the public catalogue while *The Harbour* remained visible.
+
+### Public catalogue search
+
+The React page starts with empty search controls. Visitors can submit a partial title or author name, or enter one letter and choose Title or Author surname. Both forms call GET /api/books/search. Searching for `arb` found *The Harbour*. The first-letter checks used T for the title and L for Lind. An unmatched search displays a no-results message, and Clear search restores the initial screen.
+
+### Verify who can edit a book
+
+Use the same PUT URL and JSON body for each check so that only the session changes.
+
+| Postman session | How to repeat the check | Observed PUT result |
+|---|---|---|
+| Signed-out visitor | Delete the localhost Identity cookie and send the existing PUT request. | 401 Unauthorized |
+| Ordinary member | Sign in as reader3@example.com using the cookie login request above. Keep the cookie and resend the same PUT. | 403 Forbidden |
+| Librarian | Sign in with the librarian account and send the edit with the correct book ID. | Edit succeeded |
+
+The member result confirms that signing in alone does not grant edit permission. Day 6 catalogue management, React search, and the edit permission checks are complete.
+
+## Day 7 — Borrowing, returns and My Loans (9 December 2026)
+
+Added the Loans table in SQL Server. Each loan links one member to one book and stores its borrowing time, due time and optional return time. The signed-in member can borrow through POST /api/me/loans, list active loans through GET /api/me/loans and return an individual loan through POST /api/me/loans/{loanId}/return. Returning a loan sets ReturnedAt and preserves the history row.
+
+| Check | Result |
+|---|---|
+| Borrow The Harbour as reader3 | 201 Created. Borrowed 9 December 2026, due 8 January 2027. |
+| Repeat the borrow as reader3 | 409 Conflict with already_borrowed. |
+| Test a legacy account without the Member role | Account information returned 200, but the loans request returned 403. After reader2 was registered again, the role query showed Member. |
+| Borrow the same title as reader2 | React displayed the due date under My Loans while reader3 held a separate loan. |
+| Return reader2’s loan | The API accepted the return. A repeated return received 409, and reader2’s active-loan query returned an empty list. The React Return button displayed a title-specific confirmation. Reader3 retained the separate loan. |
+| Attempt to borrow while signed out | The Postman check was reported complete. Expected response: 401 Unauthorized. The exact observed status was not reported. |
+
+React now supports cookie sign-out, Borrow in catalogue results, and Return under My Loans. Signing out clears the reader’s displayed loan data. The next planned feature is the chapter reader.
+
+## Day 8 — Building the chapter reader (10 December 2026)
+
+### How EF Core connects chapters to books
+
+In `ShelfAndSoundDbContext`, the following method describes how chapters map to the database. EF Core calls it when building the model and normally caches the model across requests.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+   base.OnModelCreating(modelBuilder);
+
+   var chapter = modelBuilder.Entity<Chapter>();
+
+   chapter.HasOne<Book>()
+      .WithMany()
+      .HasForeignKey(c => c.BookId);
+
+   chapter.HasIndex(c => new { c.BookId, c.ChapterNumber })
+      .IsUnique();
+}
+```
+
+**The method signature.** `protected` makes the method accessible inside the class and its derived classes. `override` supplies this context’s implementation of an inherited method. `void` means the method returns no value. It configures the model through the supplied `ModelBuilder`.
+
+**The call to the base class.** Our context inherits from `IdentityDbContext<IdentityUser>`. Calling `base.OnModelCreating(modelBuilder)` applies Identity’s configuration for users, roles, keys, and relationships. We then add the chapter rules to the same model.
+
+**The chapter variable.** `modelBuilder.Entity<Chapter>()` returns an `EntityTypeBuilder<Chapter>`. The variable `chapter` therefore represents the configuration for the whole entity type. Each rule we set through it applies to every chapter.
+
+**The book relationship.** Read the chain from the chapter’s point of view. `HasOne<Book>()` says a chapter has one book. `WithMany()` says that book can have many chapters. The empty parentheses allow us to describe this relationship without adding a chapters collection to the `Book` class. In `HasForeignKey(c => c.BookId)`, the lambda selects the chapter property that references `Book.Id`. Two chapters of *The Harbour* have different chapter IDs and share the same book ID.
+
+**The unique index.** `new { c.BookId, c.ChapterNumber }` selects two properties together. After the migration is applied, SQL Server enforces uniqueness for that pair.
+
+| Book | Chapter number | Result |
+|---|---:|---|
+| The Harbour | 1 | Allowed |
+| The Harbour | 2 | Allowed |
+| Winter Letters | 1 | Allowed because it belongs to a different book |
+| The Harbour | 1 | Rejected because this book already has chapter 1 |
+
+When the reader requests chapters for a book, use `.OrderBy(c => c.ChapterNumber)` in the query to display them in reading order.
+
+### Implementation and verification
+
+Applied the `AddChapters` migration to SQL Server. During development, `Data/BookContent/HarbourChapterSeed.cs` adds any missing sample chapters for *The Harbour*. The Immediate Window could not evaluate the original LINQ expression, so we ran the query in C# and inspected its result in Watch. It contained chapter 1, *The Last Ferry*, and chapter 2, *Below Deck*, in that order. We then removed the temporary query from `Program.cs` and kept the seed call.
+
+The React **Read** button uses the selected loan ID from **My Loans**. The API lists chapter numbers and titles at `GET /api/me/loans/{loanId}/chapters` and serves one chapter’s text at `GET /api/me/loans/{loanId}/chapters/{chapterNumber}`. Each request checks that the signed-in member owns the loan, the loan has no return timestamp, and its due time is still in the future.
+
+| Check | Result |
+|---|---|
+| Open both chapters as reader3 | The chapter list was in reading order. Both detail requests returned the matching title and text. |
+| Request chapter 3 | 404 with `chapter_not_found`. |
+| Open reader3’s chapter URL as reader2 | 404 with `loan_not_found`. The response did not disclose another member’s loan details. |
+| Open reader2’s own returned loan | 403 with `loan_not_active`. |
+| Request chapter text after signing out in Postman | 401 with `sign_in_required` and “Please sign in to read this chapter.” No chapter text was returned. |
+| Navigate in React | Read opened chapter 1. Previous was disabled on the first chapter and Next on the last. Moving back to chapter 1 and selecting Back to My Loans completed the navigation check. |
+
+Updated logout to return HTTP 200 with “You have signed out successfully.” The React account component displays that confirmation for five seconds. If the session has already ended, it displays “You are already signed out.”
+
+### Day 8 outcome and next step
+
+All six Day 8 checklist items are complete. Day 9 covers loan renewal and expiry. Start with one extension per active loan, adding 30 days to its original due date. A later delivery check is to make the sample collection reproducible on a fresh database: today’s chapter seed looks up the ID of the book already in the development database.
+
+## Day 9 — Loan renewal and expiry (10 December 2026)
+
+A member can now extend an active loan once. The API checks ownership, return status, due time and the nullable `ExtendedAt` field in one conditional SQL update. A successful extension adds 30 days to the original due date. React shows the revised date and removes the Extend button. Reader3’s copy of *The Harbour* moved from 8 January to 7 February 2027.
+
+The new expiry-notice table uses the loan ID as its primary key. When My Loans requests `GET /api/me/notices`, the service records any missing notices for expired, unreturned loans. Eligibility to borrow that title again begins one calendar month after the loan’s actual due time.
+
+| Verification | Observed outcome |
+|---|---|
+| Two simultaneous extension requests | One succeeded, the other received `already_extended`, and the saved due date advanced by 30 days once. |
+| Exact deadline using TestClock and SQL Server | Reading succeeded one tick before expiry. At the deadline the active list excluded the loan, and reading, returning and extending were denied. Repeating the notice request produced one saved notice. |
+| Reborrowing boundary | The same member was blocked one tick before eligibility and could borrow at the exact eligibility time. During the wait another member could borrow the same book, and the original member could borrow a different title. |
+| React expiry notice | We moved only the dedicated expirytest loan’s dates back by 31 days. The active-loans endpoint returned an empty list. My Loans displayed one notice for *The Harbour* after refresh, with expiry on 9 December 2026 and eligibility on 9 January 2027. |
+
+All five Day 9 checklist items are complete. Day 10 covers librarian title and chapter editing, archive protection for active loans, and reproducible sample data.
+
+### How to repeat the Day 9 tests
+
+#### 1. Run the two SQL Server integration tests
+
+From the repository folder containing `ShelfAndSound.slnx`, use a .NET SDK that can build the .NET 10 projects and a running `localhost\SQLEXPRESS` instance. The tests use Windows integrated authentication. The Windows account running the tests needs permission to create and drop a database on that instance. Each test migrates a new `ShelfAndSound_Test_<GUID>` database and deletes it in a `finally` block. The API and React development servers are unnecessary for this part.
+
+```powershell
+dotnet test .\tests\ShelfAndSound.IntegrationTests\ShelfAndSound.IntegrationTests.csproj --filter "FullyQualifiedName~LoanRenewalConcurrencyTests|FullyQualifiedName~LoanExpiryTests" --logger "console;verbosity=normal"
+```
+
+Expected summary: **2 passed, 0 failed, 0 skipped**. To isolate a failure, keep only the relevant class name in the filter. The test classes and `TestClock.cs` live in `tests/ShelfAndSound.IntegrationTests`. The project references the API. The tests call the real `LoanService` against SQL Server. They create their own users, books and loans, so existing catalogue IDs and passwords are unnecessary.
+
+**Expiry and waiting period.** In `LoanExpiryTests`, the clock starts at 9 December 2026, 11:02:53.4813916 UTC. The test seeds a reader, *The Harbour* and chapter 1, then borrows the book. One .NET tick is 100 nanoseconds. Only the injected clock advances.
+
+| Set the clock to (UTC) | Operation | Expected result |
+|---|---|---|
+| 9 Dec 2026, 11:02:53.4813916 | Borrow the title. | Original due time is 8 Jan 2027 at the same time of day. |
+| 8 Jan 2027, 11:02:53.4813915 | Extend, then immediately extend again. | First request moves the deadline to 7 Feb and returns `CanExtend = false`. Second raises `already_extended`. |
+| 8 Jan 2027, 11:02:53.4813916 | Retrieve expiry notices at the original deadline. | No notice. The extension is already in effect. |
+| 7 Feb 2027, 11:02:53.4813915 | Read chapter 1, list active loans, retrieve notices. | Chapter title is *The Last Ferry*, one active loan exists and notices are empty. |
+| 7 Feb 2027, 11:02:53.4813916 | List loans, read, return and extend. Request notices twice. | Active list is empty. Read and Return raise `loan_not_active`; Extend raises `loan_expired`. Both notice requests return the same loan ID and dates. The table contains one row. |
+| 7 Mar 2027, 11:02:53.4813915 | Try three borrows at the same instant. | Original member/title pair receives `waiting_period`. Another member can borrow *The Harbour*. The original member can borrow *Winter Letters*. |
+| 7 Mar 2027, 11:02:53.4813916 | Original member borrows *The Harbour* again. | A different loan ID is issued. Exactly two history rows belong to that member for that title. |
+
+**Concurrent renewal.** In `LoanRenewalConcurrencyTests`, a member borrows a book on 10 December 2026 at 12:00 UTC. Five days later, two tasks each create their own database context and loan service. Both await the same start signal. The test releases them together and awaits both results. Either task may win. Assert exactly one success and one `already_extended` outcome. Query the loan using a third context: its due date must equal the original due date plus 30 days, and `ExtendedAt` must equal the simulated renewal instant. Sending two requests one after the other in Postman checks repeated use; the two-context test covers overlapping requests.
+
+#### 2. Verify renewal through Postman and React
+
+1. Apply the repository migrations to the local development database, including `AddLoanExtendedAt` and `AddExpiryNotices`. Start the API and React client as described in the project setup. The original API base URL was `https://localhost:7065`. Use the URL printed by your API if its port differs. Ensure a catalogue title is available and register an ordinary Member test account.
+2. In Postman send `POST /api/auth/login?useCookies=true` to the API. Choose **Body → raw → JSON** and supply the test account’s `email` and `password`. Expect 200 and keep the localhost cookie. The browser has a separate cookie session.
+3. Obtain a fresh active loan. Use `GET /api/books` to find the book ID, then `POST /api/me/loans` with `{"bookId":"<book GUID>"}`. Expect 201. Send `GET /api/me/loans`, find the title, and record its **loanId**, full **dueAt** and **canExtend**. Begin with `canExtend: true`.
+4. Send `POST /api/me/loans/{loanId}/extend` with **Body → none**. Expect 200, the original due time plus exactly 30 days and `canExtend: false`. Repeat the identical POST. Expect 409 with code `already_extended`. A new GET of My Loans should show the same revised due time.
+5. Sign in through React as that member. Verify the revised date and that Read and Return are available. To exercise the **Extend button** itself, borrow a fresh title or use a second member with a fresh loan. Note its due date, click Extend once, check the confirmation and revised date, and reload. The revised date persists and Extend is absent.
+
+#### 3. Verify an expiry notice in the browser
+
+1. Register a dedicated test member (the original run used `expirytest@example.com`), sign in through React and borrow *The Harbour*. Use an account with just this one loan to reproduce the empty active-loan list. Leave the loan unextended and unreturned.
+2. In browser DevTools open **Network**, refresh, select the successful **GET /api/me/loans** (status 200), and open **Response**. Copy this borrowing’s `loanId` and full `dueAt`, including fractional seconds and offset. A fresh loan has `canExtend: true`. The book ID is shared by different members.
+3. In SSMS, connect to the local development instance. For a newly borrowed 30-day loan, the following adjustment moves both dates back 31 days so the loan has just expired. Substitute the current test account, loan ID and original due timestamp. This changes the selected test loan’s dates permanently. The guards limit the update to the intended fresh loan; rerunning it with the original timestamp will match zero rows.
+
+```sql
+USE [ShelfAndSoundDb];
+
+DECLARE @loanId uniqueidentifier = '<loanId from GET /api/me/loans>';
+DECLARE @dueAt datetimeoffset(7) = '<full original dueAt>';
+DECLARE @email nvarchar(256) = N'expirytest@example.com';
+
+UPDATE loan
+SET BorrowedAt = DATEADD(day, -31, loan.BorrowedAt),
+    DueAt = DATEADD(day, -31, loan.DueAt)
+OUTPUT inserted.Id AS LoanId,
+       inserted.DueAt AS ExpiredAt,
+       DATEADD(month, 1, inserted.DueAt) AS EligibleAgainAt
+FROM dbo.Loans AS loan
+JOIN dbo.AspNetUsers AS member ON member.Id = loan.MemberId
+WHERE loan.Id = @loanId
+  AND member.NormalizedEmail = UPPER(@email)
+  AND loan.DueAt = @dueAt
+  AND loan.ReturnedAt IS NULL
+  AND loan.ExtendedAt IS NULL;
+```
+
+4. Expect **one output row**. Record its expiry and eligibility timestamps. If zero rows match, recheck the active account and copied values. Keep all WHERE conditions. In the original run the timestamps were `2026-12-09T14:51:26.0629306+00:00` and `2027-01-09T14:51:26.0629306+00:00`.
+5. Refresh React while still signed in as the test member. In Network, `GET /api/me/loans` should return 200 with `[]`. The separate `GET /api/me/notices` should return 200 with one notice for that loan. Check the loan ID and compare `expiredAt` and `eligibleAgainAt` to the SQL output.
+6. In **My Loans**, verify that the book has disappeared from the active list, the page says “You have no active loans,” and **Expiry notices** shows the title and both dates in local time. Refresh again. Pass if the same single notice remains. For a new run, use a fresh loan and its own timestamps.

@@ -9,6 +9,9 @@ public class Book
    public required string Title { get; set; }
    public required string Author { get; set; }
 
+   // Used for alphabetical browsing. For "M. A. Lind", enter "Lind".
+   public string? AuthorSortName { get; set; }
+
    // Null means the book has not been archived.
    // Archiving keeps the book record available for loan history.
    public DateTimeOffset? ArchivedAt { get; set; }
