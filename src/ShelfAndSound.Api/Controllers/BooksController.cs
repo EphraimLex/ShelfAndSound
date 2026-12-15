@@ -14,12 +14,16 @@ namespace ShelfAndSound.Api.Controllers;
 [Route("api/books")]
 public class BooksController : ControllerBase
 {
-   private const int MaxEpubBytes = 20 * 1024 * 1024;
+   private const int MaxEpubBytes = 50 * 1024 * 1024;
    private readonly ShelfAndSoundDbContext context;
+   private readonly IBookRegistrationService registrationService;
 
-   public BooksController(ShelfAndSoundDbContext context)
+   public BooksController(
+      ShelfAndSoundDbContext context,
+      IBookRegistrationService registrationService)
    {
       this.context = context;
+      this.registrationService = registrationService;
    }
 
    // GET /api/books
@@ -226,7 +230,7 @@ public class BooksController : ControllerBase
       {
          return StatusCode(StatusCodes.Status413PayloadTooLarge, new
          {
-            message = "Choose an EPUB file of 20 MiB or less."
+            message = $"Choose an EPUB file of {MaxEpubBytes / (1024 * 1024)} MiB or less."
          });
       }
 
@@ -247,33 +251,19 @@ public class BooksController : ControllerBase
          Edition = request.Edition?.Trim()
       };
 
-      var epub = new BookEpub
-      {
-         BookId = book.Id,
-         EpubData = bytes
-      };
-
-      // Both uploads and downloads reach this point.
-      // Give every imported chapter the same BookId as its catalogue entry.
-      List<Chapter> chapters;
-
+      // Uploaded files and downloaded EPUBs share the same transaction.
       try
       {
-         chapters = EpubChapterImporter.ReadChapters(book.Id, bytes);
+         await registrationService.RegisterBookAsync(
+            book, bytes, "epub", cancellationToken);
       }
-      catch (Exception ex) when (ex is InvalidDataException or XmlException or IOException)
+      catch (Exception ex) when (ex is InvalidDataException or XmlException or EndOfStreamException)
       {
          return BadRequest(new
          {
-            message = "Could not read the chapters from this EPUB. Check the file and try again."
+            message = "Could not read the EPUB chapters or resources. Check the file and try again."
          });
       }
-
-      // Save the book, original EPUB and chapters together.
-      context.Books.Add(book);
-      context.BookEpubs.Add(epub);
-      context.Chapters.AddRange(chapters);
-      await context.SaveChangesAsync(cancellationToken);
 
       return StatusCode(StatusCodes.Status201Created, new
       {

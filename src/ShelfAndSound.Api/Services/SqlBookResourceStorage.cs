@@ -10,14 +10,20 @@ public class SqlBookResourceStorage : IBookResourceStorage
 {
    private readonly ShelfAndSoundDbContext dbContext;
 
-   // Constructor injection provides the database context.
+   // Limit the number of resources saved in each batch.
+   // Particularly useful for heavily illustrated books.
+   private const int BatchSize = 5;
+
    public SqlBookResourceStorage(
       ShelfAndSoundDbContext dbContext)
    {
       this.dbContext = dbContext;
    }
 
-   // Stores all extracted resources belonging to a book.
+   // ---------------------------------------------------------
+   // Store individual book resources
+   // ---------------------------------------------------------
+
    public async Task SaveResourcesAsync(
       Guid bookId,
       IReadOnlyList<BookResource> resources,
@@ -53,15 +59,51 @@ public class SqlBookResourceStorage : IBookResourceStorage
             "Resources already exist for this book.");
       }
 
-      // Register all resources for insertion.
-      dbContext.BookResources.AddRange(resources);
+      // During book registration, the registration service
+      // already owns the database transaction.
+      //
+      // During independent resource preparation, this service
+      // creates its own transaction.
+      await using var transaction =
+         dbContext.Database.CurrentTransaction is null
+            ? await dbContext.Database.BeginTransactionAsync(
+               cancellationToken)
+            : null;
 
-      // Save the resources in a single SaveChanges operation.
-      await dbContext.SaveChangesAsync(cancellationToken);
+      // Divide the resources into smaller batches.
+      foreach (var batch in resources.Chunk(BatchSize))
+      {
+         cancellationToken.ThrowIfCancellationRequested();
+
+         // Register the current batch for insertion.
+         dbContext.BookResources.AddRange(batch);
+
+         await dbContext.SaveChangesAsync(cancellationToken);
+
+         // Stop tracking resources already saved.
+         // This reduces Entity Framework tracking overhead.
+         foreach (var resource in batch)
+         {
+            dbContext.Entry(resource).State =
+               EntityState.Detached;
+         }
+      }
+
+      // Commit only when this service created the transaction.
+      // Otherwise, the calling service controls the transaction.
+      if (transaction is not null)
+      {
+         await transaction.CommitAsync(cancellationToken);
+      }
+
+      // An uncommitted transaction created here is automatically
+      // rolled back when disposed following an exception.
    }
 
-   // Retrieves one individual resource using its original path.
-   // Only the requested resource is loaded into memory.
+   // ---------------------------------------------------------
+   // Retrieve an individual book resource
+   // ---------------------------------------------------------
+
    public async Task<BookResource?> GetResourceAsync(
       Guid bookId,
       string resourcePath,
@@ -78,8 +120,10 @@ public class SqlBookResourceStorage : IBookResourceStorage
             cancellationToken);
    }
 
-   // Checks whether the book has stored resources.
-   // Binary content is not retrieved.
+   // ---------------------------------------------------------
+   // Check whether resources already exist
+   // ---------------------------------------------------------
+
    public async Task<bool> HasResourcesAsync(
       Guid bookId,
       CancellationToken cancellationToken)
@@ -90,8 +134,10 @@ public class SqlBookResourceStorage : IBookResourceStorage
             cancellationToken);
    }
 
-   // Deletes all extracted resources belonging to a book.
-   // The original EPUB remains unchanged.
+   // ---------------------------------------------------------
+   // Delete extracted resources
+   // ---------------------------------------------------------
+
    public async Task DeleteResourcesAsync(
       Guid bookId,
       CancellationToken cancellationToken)

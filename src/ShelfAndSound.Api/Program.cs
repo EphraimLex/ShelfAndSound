@@ -80,6 +80,11 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
    IBookReaderService, BookReaderService>();
 
+// Coordinates book registration, original file storage
+// and automatic resource extraction.
+builder.Services.AddScoped<
+   IBookRegistrationService, BookRegistrationService>();
+
 // ---------------------------------------------------------
 // HTTP client for EPUB downloads
 // ---------------------------------------------------------
