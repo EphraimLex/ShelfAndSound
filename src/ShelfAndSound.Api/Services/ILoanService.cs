@@ -90,4 +90,16 @@ public interface ILoanService
       string memberId,
       string location,
       CancellationToken cancellationToken);
+
+   /// <summary>
+   /// Verifies that the specified loan belongs to the member
+   /// and is still active.
+   ///
+   /// Returns the corresponding book identifier so that
+   /// authorised services can retrieve book resources.
+   /// </summary>
+   Task<Guid> GetActiveLoanBookIdAsync(
+      Guid loanId,
+      string memberId,
+      CancellationToken cancellationToken);
 }

@@ -270,6 +270,30 @@ namespace ShelfAndSound.Api.Migrations
                     b.ToTable("BookEpubs");
                 });
 
+            modelBuilder.Entity("ShelfAndSound.Api.Models.BookResource", b =>
+                {
+                    b.Property<Guid>("BookId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ResourcePath")
+                        .HasMaxLength(440)
+                        .HasColumnType("nvarchar(440)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.HasKey("BookId", "ResourcePath");
+
+                    b.ToTable("BookResources");
+                });
+
             modelBuilder.Entity("ShelfAndSound.Api.Models.Chapter", b =>
                 {
                     b.Property<Guid>("Id")
@@ -423,6 +447,15 @@ namespace ShelfAndSound.Api.Migrations
                     b.HasOne("ShelfAndSound.Api.Models.Book", null)
                         .WithOne()
                         .HasForeignKey("ShelfAndSound.Api.Models.BookEpub", "BookId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ShelfAndSound.Api.Models.BookResource", b =>
+                {
+                    b.HasOne("ShelfAndSound.Api.Models.Book", null)
+                        .WithMany()
+                        .HasForeignKey("BookId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

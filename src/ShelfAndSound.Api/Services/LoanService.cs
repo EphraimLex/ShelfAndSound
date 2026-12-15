@@ -238,6 +238,33 @@ public class LoanService : ILoanService
       return result.Chapter;
    }
 
+   // Verifies that the loan belongs to the member
+   // and is still active.
+   //
+   // Retrieves only the book identifier without loading
+   // the original EPUB or any book resources.
+   public async Task<Guid> GetActiveLoanBookIdAsync(
+      Guid loanId,
+      string memberId,
+      CancellationToken cancellationToken)
+   {
+      var bookId = await ActiveLoansForMember(memberId)
+         .Where(loan => loan.Id == loanId)
+         .Select(loan => (Guid?)loan.BookId)
+         .SingleOrDefaultAsync(cancellationToken);
+
+      if (bookId is null)
+      {
+         throw await GetReadingAccessExceptionAsync(
+            loanId,
+            memberId,
+            cancellationToken);
+      }
+
+      return bookId.Value;
+   }
+
+
    // The EPUB viewer opens the original file through the active loan.
    public async Task<(byte[] Content, string ContentType)?> GetBookFileAsync(
       Guid loanId,

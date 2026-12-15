@@ -13,19 +13,116 @@ namespace ShelfAndSound.Api.Controllers;
 public class ReaderController : ControllerBase
 {
    private readonly ILoanService loanService;
+   private readonly IBookReaderService bookReaderService;
 
-   public ReaderController(ILoanService loanService)
+   // Constructor injection keeps the controller dependent
+   // on service interfaces.
+   public ReaderController(
+      ILoanService loanService,
+      IBookReaderService bookReaderService)
    {
       this.loanService = loanService;
+      this.bookReaderService = bookReaderService;
    }
 
+   // ---------------------------------------------------------
+   // Individual book resources
+   // ---------------------------------------------------------
+
+   // GET /api/me/loans/{loanId}/resources/{resourcePath}
+   //
+   // Retrieves an individual resource while preserving
+   // the original internal directory structure of the book.
+   //
+   // Examples:
+   // META-INF/container.xml
+   // epub/content.opf
+   // epub/css/core.css
+   // epub/images/cover.jpg
+   // epub/text/chapter-1.xhtml
+   [HttpGet("resources/{**resourcePath}")]
+   public async Task<IActionResult> GetResource(
+      Guid loanId,
+      string? resourcePath,
+      CancellationToken cancellationToken)
+   {
+      var memberId = User.FindFirstValue(
+         ClaimTypes.NameIdentifier);
+
+      if (string.IsNullOrEmpty(memberId))
+      {
+         return Unauthorized();
+      }
+
+      if (string.IsNullOrWhiteSpace(resourcePath))
+      {
+         return BadRequest(new
+         {
+            code = "invalid_resource_path",
+            message = "A book resource path is required."
+         });
+      }
+
+      try
+      {
+         // The reading service verifies loan ownership
+         // and active-loan eligibility before retrieval.
+         var resource = await bookReaderService.GetResourceAsync(
+            loanId,
+            memberId,
+            resourcePath,
+            cancellationToken);
+
+         if (resource is null)
+         {
+            return NotFound(new
+            {
+               code = "book_resource_not_found",
+               message = "The requested book resource was not found."
+            });
+         }
+
+         // Prevent browsers from guessing another media type.
+         Response.Headers["X-Content-Type-Options"] = "nosniff";
+
+         // Restrict active content when a resource
+         // is opened directly in the browser.
+         Response.Headers["Content-Security-Policy"] =
+            "sandbox; default-src 'none'; " +
+            "img-src 'self' data:; " +
+            "style-src 'self' 'unsafe-inline'; " +
+            "font-src 'self' data:;";
+
+         // Return the original resource bytes and media type
+         // without loading the complete EPUB file.
+         return File(resource.Content, resource.ContentType);
+      }
+      catch (KeyNotFoundException ex)
+      {
+         return LoanNotFound(ex);
+      }
+      catch (LoanConflictException ex)
+         when (ex.Code == "loan_not_active")
+      {
+         return LoanNotActive(ex);
+      }
+   }
+
+   // ---------------------------------------------------------
+   // Complete original book file
+   // ---------------------------------------------------------
+
    // GET /api/me/loans/{loanId}/file
+   //
+   // Retained for compatibility with the existing reader
+   // while individual resource delivery is being tested.
    [HttpGet("file")]
    public async Task<IActionResult> GetBookFile(
       Guid loanId,
       CancellationToken cancellationToken)
    {
-      var memberId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+      var memberId = User.FindFirstValue(
+         ClaimTypes.NameIdentifier);
 
       if (string.IsNullOrEmpty(memberId))
       {
@@ -47,17 +144,26 @@ public class ReaderController : ControllerBase
          }
 
          var (content, contentType) = file.Value;
-         return File(content, contentType, enableRangeProcessing: true);
+
+         return File(
+            content,
+            contentType,
+            enableRangeProcessing: true);
       }
       catch (KeyNotFoundException ex)
       {
          return LoanNotFound(ex);
       }
-      catch (LoanConflictException ex) when (ex.Code == "loan_not_active")
+      catch (LoanConflictException ex)
+         when (ex.Code == "loan_not_active")
       {
          return LoanNotActive(ex);
       }
    }
+
+   // ---------------------------------------------------------
+   // Reading bookmarks
+   // ---------------------------------------------------------
 
    // GET /api/me/loans/{loanId}/bookmark
    [HttpGet("bookmark")]
@@ -65,7 +171,8 @@ public class ReaderController : ControllerBase
       Guid loanId,
       CancellationToken cancellationToken)
    {
-      var memberId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+      var memberId = User.FindFirstValue(
+         ClaimTypes.NameIdentifier);
 
       if (string.IsNullOrEmpty(memberId))
       {
@@ -77,14 +184,16 @@ public class ReaderController : ControllerBase
          var location = await loanService.GetBookmarkAsync(
             loanId, memberId, cancellationToken);
 
-         // A member opening this edition for the first time has no saved place.
+         // A member opening this edition for the first time
+         // has no saved place.
          return Ok(new { location });
       }
       catch (KeyNotFoundException ex)
       {
          return LoanNotFound(ex);
       }
-      catch (LoanConflictException ex) when (ex.Code == "loan_not_active")
+      catch (LoanConflictException ex)
+         when (ex.Code == "loan_not_active")
       {
          return LoanNotActive(ex);
       }
@@ -97,7 +206,8 @@ public class ReaderController : ControllerBase
       [FromBody] SaveBookmarkRequest request,
       CancellationToken cancellationToken)
    {
-      var memberId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+      var memberId = User.FindFirstValue(
+         ClaimTypes.NameIdentifier);
 
       if (string.IsNullOrEmpty(memberId))
       {
@@ -106,9 +216,13 @@ public class ReaderController : ControllerBase
 
       try
       {
-         // The service gets the book ID from the member's active loan.
+         // The service gets the book ID from
+         // the member's active loan.
          await loanService.SaveBookmarkAsync(
-            loanId, memberId, request.Location, cancellationToken);
+            loanId,
+            memberId,
+            request.Location,
+            cancellationToken);
 
          return NoContent();
       }
@@ -116,11 +230,16 @@ public class ReaderController : ControllerBase
       {
          return LoanNotFound(ex);
       }
-      catch (LoanConflictException ex) when (ex.Code == "loan_not_active")
+      catch (LoanConflictException ex)
+         when (ex.Code == "loan_not_active")
       {
          return LoanNotActive(ex);
       }
    }
+
+   // ---------------------------------------------------------
+   // Chapter retrieval
+   // ---------------------------------------------------------
 
    // GET /api/me/loans/{loanId}/chapters
    [HttpGet("chapters")]
@@ -128,7 +247,8 @@ public class ReaderController : ControllerBase
       Guid loanId,
       CancellationToken cancellationToken)
    {
-      var memberId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+      var memberId = User.FindFirstValue(
+         ClaimTypes.NameIdentifier);
 
       if (string.IsNullOrEmpty(memberId))
       {
@@ -146,7 +266,8 @@ public class ReaderController : ControllerBase
       {
          return LoanNotFound(ex);
       }
-      catch (LoanConflictException ex) when (ex.Code == "loan_not_active")
+      catch (LoanConflictException ex)
+         when (ex.Code == "loan_not_active")
       {
          return LoanNotActive(ex);
       }
@@ -159,7 +280,8 @@ public class ReaderController : ControllerBase
       int chapterNumber,
       CancellationToken cancellationToken)
    {
-      var memberId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+      var memberId = User.FindFirstValue(
+         ClaimTypes.NameIdentifier);
 
       if (string.IsNullOrEmpty(memberId))
       {
@@ -169,7 +291,10 @@ public class ReaderController : ControllerBase
       try
       {
          var chapter = await loanService.GetChapterAsync(
-            loanId, chapterNumber, memberId, cancellationToken);
+            loanId,
+            chapterNumber,
+            memberId,
+            cancellationToken);
 
          if (chapter is null)
          {
@@ -186,13 +311,19 @@ public class ReaderController : ControllerBase
       {
          return LoanNotFound(ex);
       }
-      catch (LoanConflictException ex) when (ex.Code == "loan_not_active")
+      catch (LoanConflictException ex)
+         when (ex.Code == "loan_not_active")
       {
          return LoanNotActive(ex);
       }
    }
 
-   private IActionResult LoanNotFound(KeyNotFoundException exception)
+   // ---------------------------------------------------------
+   // Common error responses
+   // ---------------------------------------------------------
+
+   private IActionResult LoanNotFound(
+      KeyNotFoundException exception)
    {
       return NotFound(new
       {
@@ -201,7 +332,8 @@ public class ReaderController : ControllerBase
       });
    }
 
-   private IActionResult LoanNotActive(LoanConflictException exception)
+   private IActionResult LoanNotActive(
+      LoanConflictException exception)
    {
       return StatusCode(StatusCodes.Status403Forbidden, new
       {
@@ -211,7 +343,12 @@ public class ReaderController : ControllerBase
    }
 }
 
-// For an EPUB, Location holds the passage identifier supplied by epub.js.
+// ---------------------------------------------------------
+// Bookmark request model
+// ---------------------------------------------------------
+
+// For an EPUB, Location holds the passage identifier
+// supplied by epub.js.
 public sealed class SaveBookmarkRequest
 {
    [Required]

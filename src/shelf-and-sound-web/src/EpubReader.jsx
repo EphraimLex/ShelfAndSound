@@ -25,6 +25,31 @@ async function getApiError(response, fallback) {
    return problem?.message || `${fallback} (HTTP ${response.status}).`
 }
 
+// Locate the publisher's package document relative to this loan.
+async function getPackageUrl(baseUrl, signal) {
+   const root = new URL(baseUrl + '/resources/', window.location.origin)
+   const response = await fetch(new URL('META-INF/container.xml', root), {
+      signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+   })
+   if (!response.ok) {
+      throw new Error(await getApiError(response, 'Could not open the EPUB container'))
+   }
+
+   const xml = new DOMParser().parseFromString(await response.text(), 'application/xml')
+   const path = xml.getElementsByTagNameNS('*', 'rootfile')[0]?.getAttribute('full-path')
+   if (!path || xml.querySelector('parsererror')) {
+      throw new Error('The EPUB container has no valid package path.')
+   }
+
+   const url = new URL(path.split('/').map(encodeURIComponent).join('/'), root)
+   if (!url.href.startsWith(root.href)) {
+      throw new Error('The EPUB package path is outside this book.')
+   }
+   return url.href
+}
+
 export default function EpubReader({ loan, onBack }) {
    const dialogRef = useRef(null)
    const viewerRef = useRef(null)
@@ -35,6 +60,7 @@ export default function EpubReader({ loan, onBack }) {
    const [fontSize, setFontSize] = useState(getPreferredFontSize)
    const fontSizeRef = useRef(fontSize)
 
+   const [useFullFile, setUseFullFile] = useState(false)
    const [phase, setPhase] = useState('loading')
    const [savedLocation, setSavedLocation] = useState(null)
    const [hasLocation, setHasLocation] = useState(false)
@@ -92,24 +118,26 @@ export default function EpubReader({ loan, onBack }) {
                setNotice(bookmarkError.message)
             }
 
-            const response = await fetch(`${baseUrl}/file`, {
-               signal,
-               credentials: 'same-origin',
-               cache: 'no-store',
-            })
-
-            if (!response.ok) {
-               throw new Error(await getApiError(
-                  response,
-                  'Could not open this book from your loan'
-               ))
+            if (useFullFile) {
+               // Only download the archive when the reader explicitly requests it.
+               const response = await fetch(`${baseUrl}/file`, {
+                  signal,
+                  credentials: 'same-origin',
+                  cache: 'no-store',
+               })
+               if (!response.ok) {
+                  throw new Error(await getApiError(response, 'Could not open the original EPUB'))
+               }
+               const bytes = await response.arrayBuffer()
+               if (signal.aborted) return
+               book = ePub()
+               await book.open(bytes, 'binary')
+            } else {
+               const packageUrl = await getPackageUrl(baseUrl, signal)
+               if (signal.aborted) return
+               book = ePub()
+               await book.open(packageUrl, 'opf')
             }
-
-            const bytes = await response.arrayBuffer()
-            if (signal.aborted) return
-
-            book = ePub()
-            await book.open(bytes, 'binary')
             if (signal.aborted) return
 
             const rendition = book.renderTo(host, {
@@ -162,7 +190,7 @@ export default function EpubReader({ loan, onBack }) {
          sessionRef.current = null
          book?.destroy()
       }
-   }, [baseUrl])
+   }, [baseUrl, useFullFile])
 
    async function startReading(location) {
       const session = sessionRef.current
@@ -330,6 +358,15 @@ export default function EpubReader({ loan, onBack }) {
 
             {error && (
                <p role="alert" className="m-3 text-danger">{error}</p>
+            )}
+
+            {error && !useFullFile && (phase === 'error' || phase === 'choose') && (
+               <div className="mx-3 mb-3">
+                  <button type="button" className="btn btn-outline-secondary"
+                     onClick={() => setUseFullFile(true)}>
+                     Open full EPUB instead
+                  </button>
+               </div>
             )}
 
             {notice && (
