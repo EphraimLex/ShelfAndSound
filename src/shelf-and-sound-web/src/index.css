@@ -109,3 +109,8 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+
+/* Let the reader scroll back up as epub.js loads earlier pages. */
+dialog .epub-container {
+   overflow-anchor: none !important;
+}

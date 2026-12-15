@@ -1,277 +1,354 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState } from 'react'
 
-export default function ReaderAccount({ reader, setReader }) {
-  const [mode, setMode] = useState("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [busy, setBusy] = useState(true);
-  const [message, setMessage] = useState("");
-  const [signOutMessage, setSignOutMessage] = useState("");
-  const [error, setError] = useState("");
+// Identity can return a general message or validation errors grouped by field.
+async function getErrorMessage(response, fallback) {
+   const problem = await response.json().catch(() => null)
+   const messages = Object.values(problem?.errors ?? {}).flat()
 
-  const registering = mode === "register";
+   if (messages.length > 0) {
+      return messages.join(' ')
+   }
 
-  // Clear a sign-out confirmation five seconds after it appears.
-  useEffect(() => {
-    if (!signOutMessage) return;
+   return problem?.message || problem?.detail || fallback
+}
 
-    const timerId = setTimeout(() => {
-      setSignOutMessage("");
-    }, 5000);
+export default function ReaderAccount({
+   reader,
+   setReader,
+   accountHeading = 'Reader account',
+}) {
+   const [checkingSession, setCheckingSession] = useState(true)
+   const [busy, setBusy] = useState(false)
+   const [error, setError] = useState('')
+   const [notice, setNotice] = useState('')
 
-    return () => clearTimeout(timerId);
-  }, [signOutMessage]);
+   const [signInEmail, setSignInEmail] = useState('')
+   const [signInPassword, setSignInPassword] = useState('')
+   const [showSignInPassword, setShowSignInPassword] = useState(false)
 
-  // Check whether the browser already has a valid sign-in cookie.
-  useEffect(() => {
-    const controller = new AbortController();
+   const [registerEmail, setRegisterEmail] = useState('')
+   const [registerPassword, setRegisterPassword] = useState('')
+   const [showRegisterPassword, setShowRegisterPassword] = useState(false)
+   
 
-    async function checkSession() {
-      try {
-        const response = await fetch("/api/auth/manage/info", {
-          signal: controller.signal,
-        });
+   // After a page refresh, ask Identity which account owns the sign-in cookie.
+   // App checks the librarian role separately and supplies the account heading.
+   useEffect(() => {
+      const controller = new AbortController()
 
-        if (response.status === 401) return;
-        if (!response.ok) throw new Error();
+      async function restoreSession() {
+         try {
+            const response = await fetch('/api/auth/manage/info', {
+               credentials: 'same-origin',
+               cache: 'no-store',
+               signal: controller.signal,
+            })
 
-        setReader(await response.json());
-      } catch {
-        if (!controller.signal.aborted) {
-          setError("Could not check your sign-in status. Is the API running?");
-        }
-      } finally {
-        if (!controller.signal.aborted) setBusy(false);
-      }
-    }
-
-    checkSession();
-    return () => controller.abort();
-  }, [setReader]);
-
-  // Mask the password field whenever it is cleared.
-  function clearPassword() {
-    setPassword("");
-    setShowPassword(false);
-  }
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-    setBusy(true);
-    setMessage("");
-    setSignOutMessage("");
-    setError("");
-
-    try {
-      const url = registering
-        ? "/api/auth/register"
-        : "/api/auth/login?useCookies=true";
-
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
-      });
-
-      if (!response.ok) {
-        if (!registering && response.status === 401) {
-          clearPassword();
-          throw new Error(
-            "Couldn’t sign in. New reader? Select “Create an account” to register first. " +
-              "Already registered? Check your email and try your password again.",
-          );
-        }
-
-        const problem = await response.json().catch(() => null);
-        const errors = problem?.errors ?? {};
-        const validationMessages = Object.values(errors).flat();
-
-        if (validationMessages.length > 0) {
-          if (registering) {
-            // Keep the email for password corrections. Clear a duplicate email.
-            if (errors.DuplicateEmail || errors.DuplicateUserName) {
-              setEmail("");
+            if (response.status === 401) {
+               if (!controller.signal.aborted) setReader(null)
+               return
             }
 
-            clearPassword();
-          }
+            if (!response.ok) {
+               throw new Error('Could not check your sign-in session.')
+            }
 
-          throw new Error(validationMessages.join(" "));
-        }
+            const account = await response.json()
 
-        throw new Error(`The request failed (HTTP ${response.status}).`);
+            if (!controller.signal.aborted) {
+               setReader({ email: account.email })
+            }
+         } catch (error) {
+            if (!controller.signal.aborted) {
+               setError(error instanceof TypeError
+                  ? 'Could not reach the server to check your sign-in session.'
+                  : error.message)
+            }
+         } finally {
+            if (!controller.signal.aborted) setCheckingSession(false)
+         }
       }
 
-      clearPassword();
+      restoreSession()
+      return () => controller.abort()
+   }, [setReader])
 
-      if (registering) {
-        setEmail("");
-        setMode("login");
-        setMessage("Account created. You can sign in whenever you’re ready.");
-        return;
+   function validateAccount(form) {
+      setNotice('')
+      setError('')
+
+      const email = form.elements.namedItem("email")
+      const password = form.elements.namedItem("password")
+
+      if (!email.value.trim()) {
+         setError('Please enter your email address.')
+         email.focus()
+         return false
       }
 
-      // Read the account associated with the browser's new sign-in cookie.
-      const info = await fetch("/api/auth/manage/info");
-
-      if (!info.ok) {
-        throw new Error("Sign-in succeeded, but the account check failed.");
+      if (email.validity.typeMismatch) {
+         setError('Please enter a valid email address.')
+         email.focus()
+         return false
       }
 
-      setReader(await info.json());
-    } catch (error) {
-      setError(
-        error instanceof TypeError
-          ? "Could not reach the API. Check that it is running."
-          : error.message,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSignOut() {
-    setBusy(true);
-    setError("");
-    setMessage("");
-    setSignOutMessage("");
-
-    try {
-      const response = await fetch("/api/auth/logout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-
-      let confirmation;
-
-      if (response.status === 401) {
-        confirmation = "You are already signed out.";
-      } else if (response.ok) {
-        const result = await response.json().catch(() => null);
-        confirmation = result?.message || "You have signed out successfully.";
-      } else {
-        throw new Error(
-          "We couldn’t complete your sign-out. Please try again.",
-        );
+      if (!password.value) {
+         setError('Please enter your password.')
+         password.focus()
+         return false
       }
 
-      // Show a fresh sign-in form and briefly confirm the sign-out.
-      setReader(null);
-      setEmail("");
-      clearPassword();
-      setMode("login");
-      setSignOutMessage(confirmation);
-    } catch (error) {
-      setError(
-        error instanceof TypeError
-          ? "We couldn’t reach the server to confirm your sign-out. Please try again."
-          : error.message,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
+      return true
+   }
 
-  function switchMode() {
-    setMode(registering ? "login" : "register");
-    clearPassword();
-    setMessage("");
-    setSignOutMessage("");
-    setError("");
-  }
+   async function signIn(event) {
+      event.preventDefault()
+      if (busy) return
 
-  return (
-    <section className="mt-4" aria-labelledby="account-heading">
-      <h2 id="account-heading" className="h4">
-        Reader account
-      </h2>
+      if (!validateAccount(event.currentTarget)) return
 
-      {reader ? (
-        <>
-          <p>
-            Signed in as <strong>{reader.email}</strong>.
-          </p>
+      setBusy(true)
 
-          <button
-            className="btn btn-outline-secondary"
-            type="button"
-            onClick={handleSignOut}
-            disabled={busy}
-          >
-            {busy ? "Signing out…" : "Sign out"}
-          </button>
-        </>
-      ) : (
-        <form onSubmit={handleSubmit}>
-          <div className="mb-2">
-            <label className="form-label" htmlFor="reader-email">
-              Email
-            </label>
-            <input
-              id="reader-email"
-              className="form-control"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-            />
-          </div>
+      const email = signInEmail.trim()
 
-          <div className="mb-3">
-            <label className="form-label" htmlFor="reader-password">
-              Password
-            </label>
-            <input
-              id="reader-password"
-              className="form-control"
-              type={showPassword ? "text" : "password"}
-              autoComplete={registering ? "new-password" : "current-password"}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
+      try {
+         // useCookies=true tells Identity to create the browser sign-in cookie.
+         const response = await fetch('/api/auth/login?useCookies=true', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password: signInPassword }),
+         })
 
-            <div className="form-check mt-2">
-              <input
-                id="show-password"
-                className="form-check-input"
-                type="checkbox"
-                checked={showPassword}
-                onChange={(event) => setShowPassword(event.target.checked)}
-              />
-              <label className="form-check-label" htmlFor="show-password">
-                Show password
-              </label>
+         if (!response.ok) {
+            if (response.status === 401) {
+               throw new Error('Sign-in failed. Check your email and password.')
+            }
+
+            throw new Error(await getErrorMessage(response, 'Could not sign in.'))
+         }
+
+         setSignInEmail('')
+         setRegisterEmail('')
+         setRegisterPassword('')
+         setShowRegisterPassword(false)
+
+         // This update prompts App to check the role for the new session.
+         setReader({ email })
+      } catch (error) {
+         setError(error instanceof TypeError
+            ? 'Could not reach the server. Please try signing in again.'
+            : error.message)
+      } finally {
+         setSignInPassword('')
+         setShowSignInPassword(false)
+         setBusy(false)
+      }
+   }
+
+   async function register(event) {
+      event.preventDefault()
+      if (busy) return
+
+      if (!validateAccount(event.currentTarget)) return
+
+      setBusy(true)
+
+      try {
+         const response = await fetch('/api/auth/register', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+               email: registerEmail.trim(),
+               password: registerPassword,
+            }),
+         })
+
+         if (!response.ok) {
+            throw new Error(await getErrorMessage(
+               response,
+               'Could not create your account. Please check your details.'
+            ))
+         }
+
+         // Registration creates the member account. Sign-in starts the session.
+         setRegisterEmail('')
+         setNotice('Your member account has been created. You can now sign in.')
+      } catch (error) {
+         setError(error instanceof TypeError
+            ? 'Could not confirm registration. Try signing in before registering again.'
+            : error.message)
+      } finally {
+         setRegisterPassword('')
+         setShowRegisterPassword(false)
+         setBusy(false)
+      }
+   }
+
+   async function signOut() {
+      if (busy) return
+
+      setBusy(true)
+      setError('')
+      setNotice('')
+
+      try {
+         // The project's logout endpoint expects an empty JSON object.
+         const response = await fetch('/api/auth/logout', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+         })
+
+         // A 401 means the browser session has already expired.
+         if (!response.ok && response.status !== 401) {
+            throw new Error(await getErrorMessage(response, 'Could not sign out.'))
+         }
+
+         setReader(null)
+         setNotice('You have signed out.')
+      } catch (error) {
+         setError(error instanceof TypeError
+            ? 'Could not confirm sign-out. Please try again.'
+            : error.message)
+      } finally {
+         setBusy(false)
+      }
+   }
+
+   return (
+      <section aria-labelledby="account-heading" className="my-4">
+         <h2 id="account-heading">
+            {checkingSession ? 'Account' : accountHeading}
+         </h2>
+
+         {error && <p role="alert" className="text-danger">{error}</p>}
+         {notice && <p role="status">{notice}</p>}
+
+         {checkingSession ? (
+            <p role="status">Checking your sign-in session…</p>
+         ) : reader ? (
+            <div>
+               <p>
+                  Signed in as <strong>{reader.email}</strong>.
+               </p>
+
+               <button
+                  type="button"
+                  className="btn btn-outline-secondary"
+                  disabled={busy}
+                  onClick={signOut}
+               >
+                  {busy ? 'Signing out…' : 'Sign out'}
+               </button>
             </div>
-          </div>
+         ) : (
+            <div className="row g-4">
+               <div className="col-md-6">
+                  <form onSubmit={signIn} noValidate>
+                     <fieldset disabled={busy}>
+                        <legend className="h5">Sign in</legend>
 
-          <button className="btn btn-primary" type="submit" disabled={busy}>
-            {registering ? "Register" : "Sign in"}
-          </button>
+                        <label htmlFor="sign-in-email" className="form-label">
+                           Email
+                        </label>
+                        <input
+                           id="sign-in-email"
+                           name="email"
+                           type="email"
+                           autoComplete="section-login username"
+                           className="form-control mb-3"
+                           required
+                           value={signInEmail}
+                           onChange={event => setSignInEmail(event.target.value)}
+                        />
 
-          <button
-            className="btn btn-link"
-            type="button"
-            onClick={switchMode}
-            disabled={busy}
-          >
-            {registering ? "Use an existing account" : "Create an account"}
-          </button>
-        </form>
-      )}
+                        <label htmlFor="sign-in-password" className="form-label">
+                           Password
+                        </label>
+                        <div className="input-group mb-3">
+                           <input
+                              id="sign-in-password"
+                              name="password"
+                              type={showSignInPassword ? 'text' : 'password'}
+                              autoComplete="section-login current-password"
+                              className="form-control"
+                              required
+                              value={signInPassword}
+                              onChange={event => setSignInPassword(event.target.value)}
+                           />
 
-      <p className="mt-2" role="status">
-        {signOutMessage || message}
-      </p>
+                           <button
+                              type="button"
+                              className="btn btn-outline-secondary"
+                              aria-controls="sign-in-password"
+                              onClick={() => setShowSignInPassword(value => !value)}
+                           >
+                              {showSignInPassword ? 'Hide password' : 'Show password'}
+                           </button>
+                        </div>
 
-      {error && (
-        <p className="mt-2 text-danger" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
-  );
+                        <button type="submit" className="btn btn-primary">
+                           Sign in
+                        </button>
+                     </fieldset>
+                  </form>
+               </div>
+
+               <div className="col-md-6">
+                  <form onSubmit={register} noValidate>
+                     <fieldset disabled={busy}>
+                        <legend className="h5">Become a member</legend>
+
+                        <label htmlFor="register-email" className="form-label">
+                           Email
+                        </label>
+                        <input
+                           id="register-email"
+                           name="email"
+                           type="email"
+                           autoComplete="section-register email"
+                           className="form-control mb-3"
+                           required
+                           value={registerEmail}
+                           onChange={event => setRegisterEmail(event.target.value)}
+                        />
+
+                        <label htmlFor="register-password" className="form-label">
+                           Choose a password
+                        </label>
+                        <div className="input-group mb-3">
+                           <input
+                              id="register-password"
+                              name="password"
+                              type={showRegisterPassword ? 'text' : 'password'}
+                              autoComplete="section-register new-password"
+                              className="form-control"
+                              required
+                              value={registerPassword}
+                              onChange={event => setRegisterPassword(event.target.value)}
+                           />
+
+                           <button
+                              type="button"
+                              className="btn btn-outline-secondary"
+                              aria-controls="register-password"
+                              onClick={() => setShowRegisterPassword(value => !value)}
+                           >
+                              {showRegisterPassword ? 'Hide password' : 'Show password'}
+                           </button>
+                        </div>
+
+                        <button type="submit" className="btn btn-primary">
+                           Create account
+                        </button>
+                     </fieldset>
+                  </form>
+               </div>
+            </div>
+         )}
+      </section>
+   )
 }

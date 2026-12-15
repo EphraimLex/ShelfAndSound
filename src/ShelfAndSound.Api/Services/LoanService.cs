@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using ShelfAndSound.Api.Data;
 using ShelfAndSound.Api.Models;
@@ -10,7 +10,6 @@ public class LoanService : ILoanService
    private readonly ShelfAndSoundDbContext dbContext;
    private readonly TimeProvider clock;
 
-   // Dependency injection supplies the database context and the clock.
    public LoanService(ShelfAndSoundDbContext dbContext, TimeProvider clock)
    {
       this.dbContext = dbContext;
@@ -25,16 +24,9 @@ public class LoanService : ILoanService
       await using var transaction = await dbContext.Database
          .BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
-      // Lock this member's row until the transaction ends. If the member
-      // clicks Borrow twice, the second request sees the first saved loan.
-      await dbContext.Users
-         .FromSqlInterpolated(
-            $"SELECT * FROM [AspNetUsers] WITH (UPDLOCK) WHERE [Id] = {memberId}")
-         .AsNoTracking()
-         .Select(user => user.Id)
-         .SingleAsync(cancellationToken);
+      // A second borrow request from this member waits for the first to finish.
+      await LockMemberAsync(memberId, cancellationToken);
 
-      // Archived books remain in loan history but cannot be borrowed.
       var book = await dbContext.Books.SingleOrDefaultAsync(
          book => book.Id == bookId && book.ArchivedAt == null,
          cancellationToken);
@@ -44,8 +36,6 @@ public class LoanService : ILoanService
          throw new KeyNotFoundException("This book is unavailable for borrowing.");
       }
 
-      // Check this member's history for this title. Other members can
-      // borrow the same book, and a timely return allows immediate reborrowing.
       var latestUnreturnedDueAt = await dbContext.Loans
          .Where(loan => loan.MemberId == memberId
             && loan.BookId == bookId
@@ -65,8 +55,6 @@ public class LoanService : ILoanService
                "You already have an active loan for this title.");
          }
 
-         // After expiry, the member must wait one calendar month from
-         // the due date before borrowing this title again.
          var eligibleAgainAt = dueAt.AddMonths(1);
 
          if (now < eligibleAgainAt)
@@ -78,7 +66,6 @@ public class LoanService : ILoanService
          }
       }
 
-      // Every successful borrowing creates a separate loan history entry.
       var loan = new Loan
       {
          Id = Guid.NewGuid(),
@@ -96,7 +83,6 @@ public class LoanService : ILoanService
       return loan;
    }
 
-   // Get the signed-in member's active loans for the My Loans view.
    public async Task<List<ActiveLoanResponse>> GetActiveLoansAsync(
       string memberId,
       CancellationToken cancellationToken)
@@ -110,26 +96,18 @@ public class LoanService : ILoanService
             loan.Book.Title,
             loan.Book.Author,
             loan.DueAt,
-            // An active loan can be extended once. ExtendedAt is null until that extension is used.
             loan.ExtendedAt == null))
          .ToListAsync(cancellationToken);
    }
 
    public async Task<List<ExpiryNoticeResponse>> GetExpiryNoticesAsync(
-   string memberId,
-   CancellationToken cancellationToken)
+      string memberId,
+      CancellationToken cancellationToken)
    {
       await using var transaction = await dbContext.Database
          .BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
-      // Use the same member-row lock as BorrowAsync. If two browser tabs
-      // request notices together, the second sees what the first saved.
-      await dbContext.Users
-         .FromSqlInterpolated(
-            $"SELECT * FROM [AspNetUsers] WITH (UPDLOCK) WHERE [Id] = {memberId}")
-         .AsNoTracking()
-         .Select(user => user.Id)
-         .SingleAsync(cancellationToken);
+      await LockMemberAsync(memberId, cancellationToken);
 
       var now = clock.GetUtcNow();
 
@@ -171,7 +149,6 @@ public class LoanService : ILoanService
       return notices;
    }
 
-   // Return one active loan belonging to the signed-in member.
    public async Task ReturnAsync(
       Guid loanId,
       string memberId,
@@ -179,8 +156,6 @@ public class LoanService : ILoanService
    {
       var now = clock.GetUtcNow();
 
-      // Check ownership and eligibility in the same SQL update.
-      // If two return requests arrive together, only one can set ReturnedAt.
       var updatedRows = await dbContext.Loans
          .Where(loan => loan.Id == loanId
             && loan.MemberId == memberId
@@ -207,7 +182,6 @@ public class LoanService : ILoanService
          "This loan has already been returned or has expired.");
    }
 
-   // List chapter numbers and titles in reading order for this loan's book.
    public async Task<List<ChapterSummaryResponse>> GetChaptersAsync(
       Guid loanId,
       string memberId,
@@ -232,11 +206,9 @@ public class LoanService : ILoanService
          throw await GetReadingAccessExceptionAsync(loanId, memberId, cancellationToken);
       }
 
-      // An active loan can have an empty list if no chapters have been added.
       return result.Chapters;
    }
 
-   // Retrieve the selected chapter's text through the member's active loan.
    public async Task<ChapterDetailResponse?> GetChapterAsync(
       Guid loanId,
       int chapterNumber,
@@ -263,59 +235,158 @@ public class LoanService : ILoanService
          throw await GetReadingAccessExceptionAsync(loanId, memberId, cancellationToken);
       }
 
-      // A null Chapter means the loan is active but this chapter number is missing.
       return result.Chapter;
    }
 
-   // Shared by My Loans and the reader. Access ends at the exact due time.
-   private IQueryable<Loan> ActiveLoansForMember(string memberId)
-   {
-      var now = clock.GetUtcNow();
-
-      return dbContext.Loans.Where(loan =>
-         loan.MemberId == memberId &&
-         loan.ReturnedAt == null &&
-         loan.DueAt > now);
-   }
-
-   private Task<bool> MemberOwnsLoanAsync(
+   // The EPUB viewer opens the original file through the active loan.
+   public async Task<(byte[] Content, string ContentType)?> GetBookFileAsync(
       Guid loanId,
       string memberId,
       CancellationToken cancellationToken)
    {
-      return dbContext.Loans.AnyAsync(
-         loan => loan.Id == loanId && loan.MemberId == memberId,
-         cancellationToken);
-   }
+      // The loan ID and BookEpubs.BookId are unique. A left join keeps
+      // "active loan with no EPUB" distinct from "no active loan".
+      var query =
+         from loan in ActiveLoansForMember(memberId)
+         where loan.Id == loanId
+         join epub in dbContext.BookEpubs on loan.BookId equals epub.BookId into files
+         from file in files.DefaultIfEmpty()
+         select file.EpubData;
 
-   // Called only when the chapter query found no active loan for this member.
-   private async Task<Exception> GetReadingAccessExceptionAsync(
-      Guid loanId,
-      string memberId,
-      CancellationToken cancellationToken)
-   {
-      var ownsLoan = await MemberOwnsLoanAsync(loanId, memberId, cancellationToken);
-
-      if (!ownsLoan)
+      var timer = System.Diagnostics.Stopwatch.StartNew();
+      var stage = "preparing command";
+      long connectedMs = 0, rowMs = 0;
+      var byteCount = 0;
+      try
       {
-         // An unknown ID and another member's loan receive the same response.
-         return new KeyNotFoundException("The loan could not be found.");
+         // Let EF build the parameterized SQL with the original access filters.
+         await using var command = query.CreateDbCommand();
+         stage = "opening connection";
+         await dbContext.Database.OpenConnectionAsync(cancellationToken);
+         try
+         {
+            connectedMs = timer.ElapsedMilliseconds;
+            stage = "waiting for row";
+            await using var reader = await command.ExecuteReaderAsync(
+               CommandBehavior.SequentialAccess | CommandBehavior.SingleRow, cancellationToken);
+            var found = await reader.ReadAsync(cancellationToken);
+            rowMs = timer.ElapsedMilliseconds;
+            if (found)
+            {
+               stage = "reading EPUB";
+               if (await reader.IsDBNullAsync(0, cancellationToken))
+               {
+                  stage = "missing EPUB";
+                  return null;
+               }
+
+               await using var source = reader.GetStream(0);
+               using var buffer = new MemoryStream();
+               await source.CopyToAsync(buffer, 81920, cancellationToken);
+               byteCount = checked((int)buffer.Length);
+               var content = buffer.ToArray();
+               stage = "complete";
+               return (content, "application/epub+zip");
+            }
+         }
+         finally
+         {
+            await dbContext.Database.CloseConnectionAsync();
+         }
+
+         // Release the reader before issuing the ownership lookup.
+         stage = "no active loan";
+         throw await GetReadingAccessExceptionAsync(loanId, memberId, cancellationToken);
+      }
+      finally
+      {
+         // Cumulative times from the start of this method. No member data.
+         Console.WriteLine($"[EPUB] stage={stage}, connectedAt={connectedMs} ms, " +
+            $"rowAt={rowMs} ms, total={timer.ElapsedMilliseconds} ms, bytes={byteCount}");
+      }
+   }
+
+   public async Task<string?> GetBookmarkAsync(
+      Guid loanId,
+      string memberId,
+      CancellationToken cancellationToken)
+   {
+      var result = await ActiveLoansForMember(memberId)
+         .Where(loan => loan.Id == loanId)
+         .Select(loan => new
+         {
+            Location = dbContext.ReadingBookmarks
+               .Where(bookmark => bookmark.MemberId == memberId
+                  && bookmark.BookId == loan.BookId)
+               .Select(bookmark => bookmark.Location)
+               .FirstOrDefault()
+         })
+         .SingleOrDefaultAsync(cancellationToken);
+
+      if (result is null)
+      {
+         throw await GetReadingAccessExceptionAsync(loanId, memberId, cancellationToken);
       }
 
-      return new LoanConflictException(
-         "loan_not_active",
-         "Reading access ended because this loan was returned or expired.");
+      // An active loan can have no saved place yet.
+      return result.Location;
+   }
+
+   public async Task SaveBookmarkAsync(
+      Guid loanId,
+      string memberId,
+      string location,
+      CancellationToken cancellationToken)
+   {
+      ArgumentException.ThrowIfNullOrWhiteSpace(location);
+
+      await using var transaction = await dbContext.Database
+         .BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+
+      // If two tabs save the first bookmark together, the second request
+      // sees the row created by the first and updates it.
+      await LockMemberAsync(memberId, cancellationToken);
+
+      var bookId = await ActiveLoansForMember(memberId)
+         .Where(loan => loan.Id == loanId)
+         .Select(loan => (Guid?)loan.BookId)
+         .SingleOrDefaultAsync(cancellationToken);
+
+      if (bookId is null)
+      {
+         throw await GetReadingAccessExceptionAsync(loanId, memberId, cancellationToken);
+      }
+
+      var bookmark = await dbContext.ReadingBookmarks.SingleOrDefaultAsync(
+         bookmark => bookmark.MemberId == memberId
+            && bookmark.BookId == bookId.Value,
+         cancellationToken);
+
+      if (bookmark is null)
+      {
+         dbContext.ReadingBookmarks.Add(new ReadingBookmark
+         {
+            MemberId = memberId,
+            BookId = bookId.Value,
+            Location = location
+         });
+      }
+      else
+      {
+         bookmark.Location = location;
+      }
+
+      await dbContext.SaveChangesAsync(cancellationToken);
+      await transaction.CommitAsync(cancellationToken);
    }
 
    public async Task<ActiveLoanResponse> ExtendAsync(
-   Guid loanId,
-   string memberId,
-   CancellationToken cancellationToken)
+      Guid loanId,
+      string memberId,
+      CancellationToken cancellationToken)
    {
       var now = clock.GetUtcNow();
 
-      // Check eligibility and save the renewal in one database update.
-      // If two requests arrive together, only one can set ExtendedAt.
       var updatedRows = await dbContext.Loans
          .Where(loan => loan.Id == loanId
             && loan.MemberId == memberId
@@ -325,6 +396,7 @@ public class LoanService : ILoanService
          .ExecuteUpdateAsync(
             setters => setters
                .SetProperty(loan => loan.ExtendedAt, now)
+               .SetProperty(loan => loan.DueAt, now)
                .SetProperty(loan => loan.DueAt, loan => loan.DueAt.AddDays(30)),
             cancellationToken);
 
@@ -342,7 +414,6 @@ public class LoanService : ILoanService
             .SingleAsync(cancellationToken);
       }
 
-      // Only inspect a loan owned by this member.
       var existingLoan = await dbContext.Loans
          .Where(loan => loan.Id == loanId && loan.MemberId == memberId)
          .Select(loan => new { loan.ReturnedAt, loan.DueAt })
@@ -364,7 +435,7 @@ public class LoanService : ILoanService
       {
          throw new LoanConflictException(
             "loan_expired",
-            "This loan has expired and can no longer be extended.");
+            "This loan has expired and cannot be extended.");
       }
 
       throw new LoanConflictException(
@@ -372,4 +443,54 @@ public class LoanService : ILoanService
          "You have already extended this loan once.");
    }
 
+   private IQueryable<Loan> ActiveLoansForMember(string memberId)
+   {
+      var now = clock.GetUtcNow();
+
+      return dbContext.Loans.Where(loan =>
+         loan.MemberId == memberId &&
+         loan.ReturnedAt == null &&
+         loan.DueAt > now);
+   }
+
+   private Task<bool> MemberOwnsLoanAsync(
+      Guid loanId,
+      string memberId,
+      CancellationToken cancellationToken)
+   {
+      return dbContext.Loans.AnyAsync(
+         loan => loan.Id == loanId && loan.MemberId == memberId,
+         cancellationToken);
+   }
+
+   private async Task<Exception> GetReadingAccessExceptionAsync(
+      Guid loanId,
+      string memberId,
+      CancellationToken cancellationToken)
+   {
+      var ownsLoan = await MemberOwnsLoanAsync(loanId, memberId, cancellationToken);
+
+      if (!ownsLoan)
+      {
+         return new KeyNotFoundException("The loan could not be found.");
+      }
+
+      return new LoanConflictException(
+         "loan_not_active",
+         "Reading access ended because this loan was returned or expired.");
+   }
+
+   // Call inside a transaction. SQL Server holds the member's update lock
+   // until the transaction commits or rolls back.
+   private async Task LockMemberAsync(
+      string memberId,
+      CancellationToken cancellationToken)
+   {
+      await dbContext.Users
+         .FromSqlInterpolated(
+            $"SELECT * FROM [AspNetUsers] WITH (UPDLOCK) WHERE [Id] = {memberId}")
+         .AsNoTracking()
+         .Select(user => user.Id)
+         .SingleAsync(cancellationToken);
+   }
 }

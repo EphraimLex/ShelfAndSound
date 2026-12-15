@@ -2,29 +2,21 @@
 
 namespace ShelfAndSound.Api.Services;
 
-// Defines the loan operations that LoansController can call.
+// Defines the operations used by LoansController and ReaderController.
 public interface ILoanService
 {
    /// <summary>
    /// Creates a 30-day loan for the signed-in member.
    /// A member can have only one active loan per title.
    /// </summary>
-   /// <param name="bookId">The ID of the book selected from the catalogue.</param>
-   /// <param name="memberId">The member ID from the signed-in account.</param>
-   /// <param name="cancellationToken">Allows cancellation if the HTTP request is aborted.</param>
-   /// <returns>The saved loan, including its due date.</returns>
    Task<Loan> BorrowAsync(
       Guid bookId,
       string memberId,
       CancellationToken cancellationToken);
 
    /// <summary>
-   /// Lists the member's active loans for the My Loans view.
-   /// A loan is active while its return date is empty and its due date is in the future.
+   /// Lists the member's active loans, ordered by earliest due date.
    /// </summary>
-   /// <param name="memberId">The member ID from the signed-in account.</param>
-   /// <param name="cancellationToken">Allows cancellation if the HTTP request is aborted.</param>
-   /// <returns>Active loans ordered by earliest due date, or an empty list.</returns>
    Task<List<ActiveLoanResponse>> GetActiveLoansAsync(
       string memberId,
       CancellationToken cancellationToken);
@@ -38,12 +30,9 @@ public interface ILoanService
       CancellationToken cancellationToken);
 
    /// <summary>
-   /// Returns an active loan belonging to the signed-in member.
-   /// Records the return time so the loan remains in the member's history.
+   /// Records the return time for an active loan belonging to the member.
+   /// The loan remains in the member's history.
    /// </summary>
-   /// <param name="loanId">The ID of the specific loan being returned.</param>
-   /// <param name="memberId">The member ID from the signed-in account.</param>
-   /// <param name="cancellationToken">Allows cancellation if the request is aborted.</param>
    Task ReturnAsync(
       Guid loanId,
       string memberId,
@@ -51,7 +40,6 @@ public interface ILoanService
 
    /// <summary>
    /// Extends an active loan once by adding 30 days to its original due date.
-   /// Returns the updated loan details for the My Loans view.
    /// </summary>
    Task<ActiveLoanResponse> ExtendAsync(
       Guid loanId,
@@ -73,5 +61,33 @@ public interface ILoanService
       Guid loanId,
       int chapterNumber,
       string memberId,
+      CancellationToken cancellationToken);
+
+   /// <summary>
+   /// Retrieves the original file for the book covered by the member's
+   /// active loan. Returns null if the edition has no stored file.
+   /// </summary>
+   Task<(byte[] Content, string ContentType)?> GetBookFileAsync(
+      Guid loanId,
+      string memberId,
+      CancellationToken cancellationToken);
+
+   /// <summary>
+   /// Retrieves the member's saved reading location for the edition
+   /// covered by this active loan. Returns null if there is no bookmark.
+   /// </summary>
+   Task<string?> GetBookmarkAsync(
+      Guid loanId,
+      string memberId,
+      CancellationToken cancellationToken);
+
+   /// <summary>
+   /// Saves the location chosen by the member for this loan's book edition.
+   /// Saving again replaces the previous location for the same edition.
+   /// </summary>
+   Task SaveBookmarkAsync(
+      Guid loanId,
+      string memberId,
+      string location,
       CancellationToken cancellationToken);
 }

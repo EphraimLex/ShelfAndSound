@@ -1,6 +1,6 @@
 # Shelf & Sound · A developer’s journal
 
-**Ephraim Hakizimana · Days 1–9 · Updated 10 December 2026**
+**Ephraim Hakizimana · Days 1–10 · Updated 11 December 2026**
 
 If I reopen Shelf & Sound months from now, the quickest way to recover my place is to run the public catalogue from **Day 3**, then repeat the two-reader experiment from **Day 4**. Together they exercise the React client, the API, SQL Server and a real browser session.
 
@@ -381,3 +381,101 @@ WHERE loan.Id = @loanId
 4. Expect **one output row**. Record its expiry and eligibility timestamps. If zero rows match, recheck the active account and copied values. Keep all WHERE conditions. In the original run the timestamps were `2026-12-09T14:51:26.0629306+00:00` and `2027-01-09T14:51:26.0629306+00:00`.
 5. Refresh React while still signed in as the test member. In Network, `GET /api/me/loans` should return 200 with `[]`. The separate `GET /api/me/notices` should return 200 with one notice for that loan. Check the loan ID and compare `expiredAt` and `eligibleAgainAt` to the SQL output.
 6. In **My Loans**, verify that the book has disappeared from the active list, the page says “You have no active loans,” and **Expiry notices** shows the title and both dates in local time. Refresh again. Pass if the same single notice remains. For a new run, use a fresh loan and its own timestamps.
+
+## Day 10 — Save and resume a reading place (11 December 2026)
+
+**Session objective achieved.** A reader can save a place in a borrowed e-book and resume there after reopening it. Ephraim confirmed the reader test passed.
+
+### C# files behind Save my place
+
+| File | What we changed and why |
+| --- | --- |
+| `ReadingBookmark.cs` | Added an entity with `MemberId`, `BookId` and a required `Location` string. The location identifies the reader’s place inside the EPUB. |
+| `ShelfAndSoundDbContext.cs` | Added `DbSet<ReadingBookmark> ReadingBookmarks`. We configured the composite primary key `(MemberId, BookId)` so each member has one saved place per title. Foreign keys connect each bookmark to its Identity user and book. |
+| EF Core migration `AddReadingBookmarks` | Created the SQL Server table with the three required columns, the composite primary key, both foreign keys and the index `IX_ReadingBookmarks_BookId`. |
+| `ILoanService.cs` | Added `GetBookmarkAsync` and `SaveBookmarkAsync`. Both take the loan ID, signed-in member ID and cancellation token. Saving also takes the location string. |
+| `LoanService.cs` | Implemented both operations. The service first finds the member’s active loan using `loan.Id == loanId`, then uses that loan’s book ID and the member ID to find the bookmark. The first save creates a row. A later save updates that row’s `Location`. |
+| `ReaderController.cs` | Exposed GET and PUT at `/api/me/loans/{loanId}/bookmark`. GET returns the location in a `{ location }` response. PUT accepts `SaveBookmarkRequest.Location`, calls the service and returns HTTP 204 after a successful save. |
+
+**How the React reader uses the API.** In `shelf-and-sound-web/src/EpubReader.jsx`, selecting **Save my place** sends the current EPUB location to the PUT endpoint. When the member opens that loan again, the reader requests the bookmark with GET. **Continue from saved place** uses the stored location, while **Start from beginning** opens the beginning of the book.
+
+**Why we checked `loan.Id == loanId`.** The URL contains the loan ID from **My Loans**. That identifies the borrowing record used to check access. The bookmark itself belongs to the member and the title. Two members reading the same book therefore have separate saved places.
+
+### Other C# work on 11 December
+
+- **Reader and loan endpoints.** We added `ReaderController.cs` for chapter routes and updated `LoansController.cs` as part of that separation. We updated `Program.cs` to remove the `HarbourChapterSeed` startup step while retaining the database, Identity and loan-service registrations.
+- **Librarian book entry.** We updated `SaveBookRequest.cs` to carry the edition and accept an uploaded EPUB or an HTTPS source URL. Validation requires exactly one source and rejects empty uploads. We retained `AuthorSortName` for catalogue sorting. The React form in `LibraryManagement.jsx` submits the book to `POST /api/books` and refreshes the catalogue after success.
+- **Loan extension.** In `LoanService.cs`, we corrected `ExtendAsync` so it records the extension time in `ExtendedAt` and adds 30 days to the existing due date.
+
+**How to repeat the test**
+
+1. Sign in as a reader with an active e-book loan. Open **My Loans** and select **Read**.
+2. Move to a passage beyond the beginning. Note the chapter and a few words from the passage so you can recognise it.
+3. Select **Save my place** and leave the reader.
+4. Open **My Loans** with the same account and select **Read** for the same title.
+5. Compare the passage displayed with the one you noted. The test passes when the reader opens at the saved place.
+
+**Planning note.** This closes the reading-bookmark objective. The earlier Day 10 plan also lists librarian title and chapter editing, archive protection for active loans, and reproducible sample data. Their completion status is unverified in this entry.
+
+## Day 12 — Catalogue, archive and permanent deletion (14 December 2026)
+
+**Design decision.** A librarian must move a book to the archive before permanently deleting it. There is no direct path from the catalogue to permanent deletion.
+
+```mermaid
+flowchart TD
+    A[Library catalogue] -->|Remove from catalogue| B[Archive]
+    B -->|Restore| A
+    B -->|Confirm permanent deletion| C[Permanently deleted]
+```
+
+**How the workflow protects readers**
+
+- **Archive.** An active loan blocks archiving. Once all loans have ended, the librarian can hide the book from the public catalogue. Setting `ArchivedAt` preserves the book, its content, bookmarks and loan history.
+- **Restore.** The librarian can select one or several archived books. Clearing `ArchivedAt` returns them to the catalogue without another EPUB upload.
+- **Delete permanently.** The librarian selects one archived book and confirms deletion. The API checks that the book is still archived and has no active loans. Deletion erases the book record, EPUB, chapters, bookmarks, past loans and expiry notices. The final box in the diagram represents an irreversible outcome. There is no recoverable copy in the application.
+
+**Verification pending.** Test the workflow in the running application with disposable test books. Confirm that an active loan blocks archiving and the reader can still open the book. After return, archive the book and check that it disappears from the catalogue. Test single and multiple restoration. Verify that the API rejects direct permanent deletion of a catalogue book. Finally, archive a disposable book again, cancel deletion once, then confirm deletion and verify that the book and its related records are gone.
+
+### Day 12 — Preparing for PDF and future formats
+
+**What prompted the change.** We want members to borrow PDF books through the same **My Loans** screen they already use for EPUB. While discussing a PDF prototype, we realised that each additional format would introduce another decision in the controller and reader. We agreed to establish an extension point before installing PDF support.
+
+**Principle.** “Program to an interface, not an implementation.” The Open/Closed Principle gives us a practical test. Can we add another format handler and register it without changing how borrowing, returns or loan extensions work?
+
+```mermaid
+flowchart TD
+    A[Librarian submits a book] --> B[Import service selects a registered handler]
+    B --> C[Validate content and prepare records]
+    C -->|Invalid| D[Explain the error and leave the catalogue unchanged]
+    C -->|Valid| E[Save the book and its content together]
+```
+
+**Work prepared.** The Phase 1 package moves EPUB package checks and chapter extraction into `EpubFormatHandler`. The controller calls `IBookImportService`. Its implementation receives `IEnumerable<IBookFormatHandler>` by dependency injection. A handler prepares content and the service commits once. We retained the existing database schema, Standard Ebooks source restrictions and EPUB reader.
+
+**Evidence and limits.** Before refactoring, InvalidBook.epub produced an unreadable ZIP error and the catalogue retained its three original books. That is the baseline for the next test. Source comparisons verified that the package retains catalogue lookup, source retrieval, package checks and archive logic. Compilation and runtime regression tests on the new implementation are pending.
+
+**Next steps**
+
+- [ ] Register the two services in Program.cs, rebuild and repeat the EPUB tests in the package README.
+- [ ] Introduce a React reader registry and remove remaining EPUB-only assumptions from generic upload validation.
+- [ ] Evaluate BookContents against separate format tables before making a migration.
+- [ ] Add PDF reading, page navigation, zoom and saved pages through the new contracts. Keep existing EPUB bookmarks usable.
+- [ ] Verify access restrictions and the complete lending and archive workflow for both formats.
+- [ ] Demonstrate how audio or another format could be introduced and explain the design in the presentation.
+
+See **Shelf_and_Sound_Design.md, section 8** for the class diagram, the five SOLID principles, storage alternatives and acceptance criteria.
+
+## 15 December 2026 — Separating file storage from loan access
+
+**Problem.** Opening Alice's Adventures in Wonderland worked once in 2.881 seconds of backend retrieval, then timed out before the SQL reader returned. The 2 ms file-size check did not retrieve the bytes. A separate diagnostic snapshot showed SQL waits, but we did not establish the root cause. The development computer has 8 GB RAM.
+
+**Decision.** Introduce IBookStorage and prepare verified local copies while retaining the SQL originals. Keep EPUB validation in the format handler and access checks in LoanService. Return a seekable stream through the existing ReaderController so the API can serve a local EPUB without allocating a full book-sized byte array. The browser continues to load the EPUB into memory.
+
+**Implementation status.** Prepared the backend package, SHA-256 export, local storage self-test and rollback instructions. Source comparisons verified that the loan operations outside file retrieval are unchanged. Compilation, migration of actual files and performance testing are pending. See section 9 of the design document.
+
+**How to repeat the test**
+
+1. Follow the storage package README. Rebuild and run the local self-test with the web server stopped.
+2. Run the offline export. Compare book IDs and sizes with BookEpubs. Require a verified count matching the source. Keep every SQL original.
+3. Open the same active loan three times. Record storage source, access time, ready time and click-to-visible time. Compare with database-only reads.
+4. Repeat access denial, bookmark, upload, archive and restore checks. Verify deletion on a disposable title only. Record results before concluding whether storage caused the delay.

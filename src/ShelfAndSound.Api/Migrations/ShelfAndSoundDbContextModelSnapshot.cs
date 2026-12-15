@@ -17,7 +17,7 @@ namespace ShelfAndSound.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -236,13 +236,38 @@ namespace ShelfAndSound.Api.Migrations
                     b.Property<string>("AuthorSortName")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("Edition")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SeedKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("SeedKey")
+                        .IsUnique()
+                        .HasFilter("[SeedKey] IS NOT NULL");
+
                     b.ToTable("Books");
+                });
+
+            modelBuilder.Entity("ShelfAndSound.Api.Models.BookEpub", b =>
+                {
+                    b.Property<Guid>("BookId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("EpubData")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("BookId");
+
+                    b.ToTable("BookEpubs");
                 });
 
             modelBuilder.Entity("ShelfAndSound.Api.Models.Chapter", b =>
@@ -323,6 +348,25 @@ namespace ShelfAndSound.Api.Migrations
                     b.ToTable("Loans");
                 });
 
+            modelBuilder.Entity("ShelfAndSound.Api.Models.ReadingBookmark", b =>
+                {
+                    b.Property<string>("MemberId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<Guid>("BookId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("MemberId", "BookId");
+
+                    b.HasIndex("BookId");
+
+                    b.ToTable("ReadingBookmarks");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -374,6 +418,15 @@ namespace ShelfAndSound.Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ShelfAndSound.Api.Models.BookEpub", b =>
+                {
+                    b.HasOne("ShelfAndSound.Api.Models.Book", null)
+                        .WithOne()
+                        .HasForeignKey("ShelfAndSound.Api.Models.BookEpub", "BookId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ShelfAndSound.Api.Models.Chapter", b =>
                 {
                     b.HasOne("ShelfAndSound.Api.Models.Book", null)
@@ -411,6 +464,21 @@ namespace ShelfAndSound.Api.Migrations
                     b.Navigation("Book");
 
                     b.Navigation("Member");
+                });
+
+            modelBuilder.Entity("ShelfAndSound.Api.Models.ReadingBookmark", b =>
+                {
+                    b.HasOne("ShelfAndSound.Api.Models.Book", null)
+                        .WithMany()
+                        .HasForeignKey("BookId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("MemberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }
