@@ -14,7 +14,7 @@ namespace ShelfAndSound.Api.Controllers;
 [Route("api/books")]
 public class BooksController : ControllerBase
 {
-   private const int MaxEpubBytes = 50 * 1024 * 1024;
+   private const int MaxEpubBytes = 100 * 1024 * 1024;
    private readonly ShelfAndSoundDbContext context;
    private readonly IBookRegistrationService registrationService;
 
@@ -123,6 +123,7 @@ public class BooksController : ControllerBase
    [RequestSizeLimit(MaxEpubBytes + 1024 * 1024)]
    public async Task<IActionResult> CreateBook(
       [FromForm] SaveBookRequest request,
+      [FromForm, System.ComponentModel.DataAnnotations.Range(1, 9999)] int? publicationYear,
       [FromServices] IHttpClientFactory httpClientFactory,
       CancellationToken cancellationToken)
    {
@@ -248,7 +249,8 @@ public class BooksController : ControllerBase
          Title = request.Title.Trim(),
          Author = request.Author.Trim(),
          AuthorSortName = request.AuthorSortName?.Trim(),
-         Edition = request.Edition?.Trim()
+         Edition = request.Edition?.Trim(),
+         PublicationYear = publicationYear
       };
 
       // Uploaded files and downloaded EPUBs share the same transaction.
@@ -271,7 +273,8 @@ public class BooksController : ControllerBase
          book.Title,
          book.Author,
          book.AuthorSortName,
-         book.Edition
+         book.Edition,
+         book.PublicationYear
       });
    }
 
@@ -434,7 +437,7 @@ public class BooksController : ControllerBase
       {
          return Conflict(new
          {
-            message = "This book is on loan. It must be returned or expire before removal."
+            message = "This book is on loan. It must be returned or expire before you can archive it."
          });
       }
 

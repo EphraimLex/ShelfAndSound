@@ -46,7 +46,7 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
 
    function clearForm(form) {
       // Clear only the book inputs, leaving the selected source unchanged.
-      for (const name of ['title', 'author', 'authorSortName', 'edition', 'file', 'sourceUrl']) {
+      for (const name of ['title', 'author', 'authorSortName', 'edition', 'publicationYear', 'file', 'sourceUrl']) {
          const input = form.elements.namedItem(name)
          if (input) input.value = ''
       }
@@ -61,7 +61,7 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
           event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
 
       const field = event.target
-      if (!field.matches('input[type="url"], input:not([type]), input[type="text"]')) return
+      if (!field.matches('input[type="number"], input[type="url"], input:not([type]), input[type="text"]')) return
 
       event.preventDefault()
       if (event.repeat) return
@@ -79,7 +79,7 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
 
       const form = event.currentTarget
       const data = new FormData(form)
-      for (const field of ['title', 'author', 'authorSortName', 'edition', 'sourceUrl']) {
+      for (const field of ['title', 'author', 'authorSortName', 'edition', 'publicationYear', 'sourceUrl']) {
          if (data.has(field)) data.set(field, data.get(field).trim())
       }
 
@@ -93,6 +93,13 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
 
       if (!data.get('title')) return showError('title', 'Enter the book title.')
       if (!data.get('author')) return showError('author', 'Enter the author’s name.')
+
+      const year = data.get('publicationYear')
+      if (form.elements.namedItem('publicationYear').validity.badInput ||
+          (year && (!/^\d{1,4}$/.test(year) || Number(year) < 1))) {
+         return showError('publicationYear', 'Enter a whole year from 1 to 9999 or leave it blank.')
+      }
+      if (!year) data.delete('publicationYear')
 
       if (source === 'file') {
          const file = data.get('file')
@@ -178,67 +185,81 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
             <fieldset disabled={saving}>
                <legend className="h5">Register a book</legend>
 
-               <label htmlFor="book-title" className="form-label">Title</label>
-               <input id="book-title" name="title" className="form-control mb-3" required />
-
-               <label htmlFor="book-author" className="form-label">Author</label>
-               <input id="book-author" name="author" className="form-control mb-3" required />
-
-               <label htmlFor="book-author-sort" className="form-label">
-                  Author sort name (optional)
-               </label>
-               <input
-                  id="book-author-sort"
-                  name="authorSortName"
-                  className="form-control mb-3"
-               />
-
-               <label htmlFor="book-edition" className="form-label">Edition (optional)</label>
-               <input id="book-edition" name="edition" className="form-control mb-3" />
-
-               <label htmlFor="book-source" className="form-label">Book source</label>
-               <select
-                  id="book-source"
-                  className="form-select mb-3"
-                  value={source}
-                  onChange={event => {
-                     setSource(event.target.value)
-                     setError('')
-                     setNotice('')
-                  }}
-               >
-                  <option value="file">Upload an EPUB file</option>
-                  <option value="link">Import from a download link</option>
-               </select>
-
-               {source === 'file' ? (
-                  <div key="file" className="mb-3">
-                     <label htmlFor="book-file" className="form-label">EPUB file</label>
+               <div className="row g-3 mb-3">
+                  <div className="col-12 col-md-6">
+                     <label htmlFor="book-title" className="form-label">Title</label>
+                     <input id="book-title" name="title" className="form-control" required />
+                  </div>
+                  <div className="col-12 col-md-6">
+                     <label htmlFor="book-author" className="form-label">Author</label>
+                     <input id="book-author" name="author" className="form-control" required />
+                  </div>
+                  <div className="col-12 col-md-6">
+                     <label htmlFor="book-author-sort" className="form-label">
+                        Author sort name (optional)
+                     </label>
                      <input
-                        id="book-file"
-                        name="file"
-                        type="file"
-                        accept=".epub,application/epub+zip"
+                        id="book-author-sort"
+                        name="authorSortName"
                         className="form-control"
-                        required
                      />
                   </div>
-               ) : (
-                  <div key="link" className="mb-3">
-                     <label htmlFor="book-url" className="form-label">EPUB download link</label>
-                     <input
-                        id="book-url"
-                        name="sourceUrl"
-                        type="url"
-                        aria-describedby="book-url-help"
-                        className="form-control"
-                        required
-                     />
-                     <div id="book-url-help" className="form-text">
-                        Paste a direct HTTPS link to an .epub file on standardebooks.org.
-                     </div>
+                  <div className="col-12 col-md-6">
+                     <label htmlFor="book-edition" className="form-label">Edition (optional)</label>
+                     <input id="book-edition" name="edition" className="form-control" />
                   </div>
-               )}
+                  <div className="col-12">
+                     <label htmlFor="book-year" className="form-label">Publication year (optional)</label>
+                     <input id="book-year" name="publicationYear" type="number" min="1" max="9999"
+                        step="1" inputMode="numeric" className="form-control" style={{ maxWidth: '12rem' }} />
+                  </div>
+                  <div className="col-12 col-md-6">
+                     <label htmlFor="book-source" className="form-label">Book source</label>
+                     <select
+                        id="book-source"
+                        className="form-select"
+                        value={source}
+                        onChange={event => {
+                           setSource(event.target.value)
+                           setError('')
+                           setNotice('')
+                        }}
+                     >
+                        <option value="file">Upload an EPUB file</option>
+                        <option value="link">Import from a download link</option>
+                     </select>
+                  </div>
+                  <div className="col-12 col-md-6">
+                     {source === 'file' ? (
+                        <div key="file">
+                           <label htmlFor="book-file" className="form-label">EPUB file</label>
+                           <input
+                              id="book-file"
+                              name="file"
+                              type="file"
+                              accept=".epub,application/epub+zip"
+                              className="form-control"
+                              required
+                           />
+                        </div>
+                     ) : (
+                        <div key="link">
+                           <label htmlFor="book-url" className="form-label">EPUB download link</label>
+                           <input
+                              id="book-url"
+                              name="sourceUrl"
+                              type="url"
+                              aria-describedby="book-url-help"
+                              className="form-control"
+                              required
+                           />
+                           <div id="book-url-help" className="form-text">
+                              Paste a direct HTTPS link to an .epub file on standardebooks.org.
+                           </div>
+                        </div>
+                     )}
+                  </div>
+               </div>
 
                <div className="d-flex flex-wrap gap-2">
                   <button type="submit" className="btn btn-primary">

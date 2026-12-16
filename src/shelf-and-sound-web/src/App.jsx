@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import BookEditor from './BookEditor.jsx'
 import EpubReader from './EpubReader.jsx'
 import ReaderAccount from './ReaderAccount.jsx'
 import LibraryManagement from './LibraryManagement.jsx'
@@ -141,6 +142,17 @@ function App() {
       searchBooks({ by: browseBy, letter }, label)
    }
 
+   // BookEditor calls this only after the API confirms the update.
+   // Merge by ID to preserve the order of the current search results.
+   function handleBookEdited(updated) {
+      setBooks(current => current.map(book =>
+         book.id === updated.id ? { ...book, ...updated } : book
+      ))
+
+      // Clear any archive search that still shows the old book details.
+      setRestoreVersion(value => value + 1)
+   }
+
    function showRegisteredBook(title) {
       setTerm(title)
       setFirstLetter('')
@@ -149,7 +161,10 @@ function App() {
 
    return (
       <main className="container py-4">
-         <h1>Shelf &amp; Sound</h1>
+         <header className="library-header">
+            <h1>Shelf &amp; Sound</h1>
+            <p>Your digital library for borrowing and reading e-books.</p>
+         </header>
 
          {reader && (
             <LibraryManagement
@@ -160,18 +175,21 @@ function App() {
          )}
 
          {accountView === 'librarian' && (
-            <CatalogueRemoval key={reader.email + ':' + restoreVersion} onArchived={id => {
-               setArchiveVersion(value => value + 1)
-               setBooks(current => current.filter(book => book.id !== id))
-            }} />
+            <section className="my-4" aria-labelledby="admin-heading">
+               <h2 id="admin-heading">Library administration</h2>
+               <div className="d-flex flex-wrap gap-2">
+                  <LibrarianLoans key={reader.email} />
+                  <RemovedBooks key={'removed:' + reader.email + ':' + archiveVersion} onRestored={() => {
+                     setRestoreVersion(value => value + 1)
+                     showAllBooks()
+                  }} />
+                  <CatalogueRemoval key={'remove:' + reader.email + ':' + restoreVersion} onArchived={id => {
+                     setArchiveVersion(value => value + 1)
+                     setBooks(current => current.filter(book => book.id !== id))
+                  }} />
+               </div>
+            </section>
          )}
-         {accountView === 'librarian' && (
-            <RemovedBooks key={reader.email + ':' + archiveVersion} onRestored={() => {
-               setRestoreVersion(value => value + 1)
-               showAllBooks()
-            }} />
-         )}
-         {accountView === 'librarian' && <LibrarianLoans key={reader.email} />}
 
          <section aria-labelledby="catalogue-heading" className="my-4">
             <h2 id="catalogue-heading">Catalogue</h2>
@@ -203,6 +221,11 @@ function App() {
                   <button type="button" className="btn btn-outline-primary" onClick={showAllBooks}>
                      Show all books
                   </button>
+                  {(searchLabel || term || firstLetter) && (
+                     <button type="button" className="btn btn-outline-primary" onClick={clearSearch}>
+                        Clear
+                     </button>
+                  )}
                </div>
             </form>
 
@@ -261,37 +284,28 @@ function App() {
                </fieldset>
             </form>
 
-            {(searchLabel || term || firstLetter) && (
-               <button
-                  type="button"
-                  className="btn btn-link px-0 mt-2"
-                  onClick={clearSearch}
-               >
-                  Clear
-               </button>
-            )}
-
             <div role="status" className="mt-3">
                {loading && <p>{showingAll ? 'Loading all books…' : 'Searching…'}</p>}
-               {showingAll && !loading && !error && (
-                  <h3 className="h5">Available books ({books.length})</h3>
-               )}
-
-               {!showingAll && searchLabel && !loading && !error && (
-                  <p>
-                     {books.length === 0
-                        ? `No books found for ${searchLabel}.`
-                        : `${books.length} ${books.length === 1 ? 'book' : 'books'} found for ${searchLabel}.`}
-                  </p>
+               {searchLabel && !loading && !error && (
+                  <span className={books.length ? 'visually-hidden' : undefined}>
+                     {books.length
+                        ? `Available books (${books.length})`
+                        : showingAll ? 'No books available.' : `No books found for ${searchLabel}.`}
+                  </span>
                )}
             </div>
 
             {error && <p role="alert">{error}</p>}
          </section>
 
+         {/* Only a verified librarian receives the edit callback.
+             The API also checks the Librarian role on every edit request. */}
          <CatalogueResultsAndLoans
+            onEdited={accountView === 'librarian' ? handleBookEdited : null}
             key={memberReader?.email ?? 'catalogue-only'}
             books={books}
+            isVisitor={!reader}
+            filterLabel={showingAll ? null : searchLabel}
             reader={memberReader}
          />
 
@@ -308,16 +322,16 @@ function LibrarianLoans() {
    const [open, setOpen] = useState(false)
 
    return (
-      <div className="my-4">
+      <>
          <button type="button" className="btn btn-primary"
             aria-expanded={open} aria-controls="borrowed-books"
             onClick={() => setOpen(value => !value)}>
             {open ? 'Hide borrowed books' : 'View borrowed books'}
          </button>
-         <div id="borrowed-books">
+         <div id="borrowed-books" hidden={!open} className="order-last w-100">
             {open && <LibrarianLoanList />}
          </div>
-      </div>
+      </>
    )
 }
 
@@ -362,6 +376,7 @@ function LibrarianLoanList() {
    const loading = loans === null && !error
 
    function refreshLoans() {
+      setConfirmReturnId(null)
       setLoans(null)
       setError('')
       setRefresh(value => value + 1)
@@ -513,7 +528,7 @@ function RemovedBooks({ onRestored }) {
          if (!Array.isArray(rows)) throw new Error()
          setBooks(rows)
       } catch {
-         setError('Could not load removed books. Check your librarian session and refresh.')
+         setError('Could not load archived books. Check your librarian session and refresh.')
       } finally {
          setBusy(false)
       }
@@ -559,29 +574,29 @@ function RemovedBooks({ onRestored }) {
          <strong>{book.title}</strong> — {book.author}
          {book.edition && <span> ({book.edition})</span>}
          <small className="d-block text-body-secondary">
-            Removed {noticeDateFormatter.format(new Date(book.archivedAt))} · ID {book.id.slice(0, 8)}
+            Archived {noticeDateFormatter.format(new Date(book.archivedAt))} · ID {book.id.slice(0, 8)}
          </small>
       </>
    }
 
    return (
-      <div className="my-3">
+      <>
          <button type="button" className="btn btn-outline-primary" disabled={busy}
             aria-expanded={open} aria-controls="removed-books"
             onClick={() => open ? setOpen(false) : load()}>
-            {open ? 'Hide removed books' : 'View removed books'}
+            {open ? 'Hide archive' : 'View archive'}
          </button>
-         <section hidden={!open} id="removed-books" className="text-start border rounded-3 p-3 mt-3"
+         <section hidden={!open} id="removed-books" className="order-last w-100 text-start border rounded-3 p-3 mt-3"
             aria-labelledby="removed-title">
             <div className="d-flex flex-wrap gap-2 justify-content-between align-items-center">
-               <h2 id="removed-title" className="h5 mb-0">Removed books</h2>
+               <h2 id="removed-title" className="h5 mb-0">Archived books</h2>
                <button type="button" className="btn btn-outline-secondary" disabled={busy}
                   onClick={load}>Refresh list</button>
             </div>
             {busy && <p role="status">Please wait…</p>}
             {error && <p role="alert" className="text-danger mt-2">{error}</p>}
             {notice && <p role="status" className="text-success mt-2">{notice}</p>}
-            {!busy && !error && !books.length && <p className="mt-3">No removed books.</p>}
+            {!busy && !error && !books.length && <p className="mt-3">No archived books.</p>}
             {books.length > 0 && !target && (
                <fieldset disabled={busy} className="mt-3">
                   <legend className="fs-6">Select one or more books to restore, or one book to delete permanently.</legend>
@@ -599,7 +614,7 @@ function RemovedBooks({ onRestored }) {
                   ))}
                   <div className="d-flex flex-wrap justify-content-between gap-3 border-top pt-3">
                      <button type="button" className="btn btn-primary" disabled={!selected.length}
-                        onClick={() => apply(false)}>Restore selected ({selected.length})</button>
+                        onClick={() => apply(false)}>Restore to catalogue ({selected.length})</button>
                      <button type="button" className="btn btn-outline-danger" disabled={selected.length !== 1}
                         onClick={() => setTarget(books.find(book => book.id === selected[0]))}>
                         Delete permanently…
@@ -622,7 +637,7 @@ function RemovedBooks({ onRestored }) {
                </div>
             )}
          </section>
-      </div>
+      </>
    )
 }
 
@@ -649,16 +664,16 @@ function CatalogueRemoval({ onArchived }) {
          if (!response.ok) {
             const result = await response.json().catch(() => null)
             if (response.status === 409) {
-               throw new Error(result?.message || 'This book has active loans and cannot be removed.')
+               throw new Error(result?.message || 'This book has active loans and cannot be archived.')
             }
-            throw new Error(result?.message || `Could not remove the book (HTTP ${response.status}).`)
+            throw new Error(result?.message || `Could not archive the book (HTTP ${response.status}).`)
          }
          setMatches(null)
          onArchived(book.id)
-         setNotice(`Removed “${book.title}” from the catalogue.`)
+         setNotice(`Moved “${book.title}” to the archive.`)
       } catch (error) {
          setActionError(error instanceof TypeError
-            ? 'Could not confirm removal. Check the catalogue before trying again.'
+            ? 'Could not confirm the move to the archive. Check the catalogue before trying again.'
             : error.message)
       } finally {
          setConfirmId(null)
@@ -697,16 +712,16 @@ function CatalogueRemoval({ onArchived }) {
    }
 
    return (
-      <div className="my-3">
+      <>
          <button type="button" className="btn btn-outline-danger"
             aria-expanded={open} aria-controls="catalogue-removal"
             disabled={archiving || searching}
             onClick={() => { resetResults(); setTerm(''); setOpen(!open) }}>
-            {open ? 'Close removal search' : 'Remove from catalogue'}
+            {open ? 'Close archive search' : 'Move to archive'}
          </button>
-         <section id="catalogue-removal" hidden={!open} aria-label="Book removal"
-            className="border rounded-3 p-3 mt-3 text-start">
-            <h2 className="h5">Find a book to remove</h2>
+         <section id="catalogue-removal" hidden={!open} aria-label="Move a book to the archive"
+            className="order-last w-100 border rounded-3 p-3 mt-3 text-start">
+            <h2 className="h5">Find a book to archive</h2>
             <form onSubmit={search} className="row g-2 align-items-end">
                <div className="col-sm-3">
                   <label className="form-label" htmlFor="remove-field">Search by</label>
@@ -750,11 +765,11 @@ function CatalogueRemoval({ onArchived }) {
             )}
             {selected && (
                <div className="border-top pt-3">
-                  <p>Remove “{selected.title}” by {selected.author}
-                     {selected.edition ? ` (${selected.edition})` : ''} from the catalogue?</p>
+                  <p>Move “{selected.title}” by {selected.author}
+                     {selected.edition ? ` (${selected.edition})` : ''} to the archive?</p>
                   <button type="button" className="btn btn-danger me-2" disabled={archiving}
                      onClick={() => archiveBook(selected)}>
-                     {archiving ? 'Removing…' : 'Confirm removal'}
+                     {archiving ? 'Archiving…' : 'Confirm move to archive'}
                   </button>
                   <button type="button" className="btn btn-outline-secondary" disabled={archiving}
                      onClick={() => setConfirmId(null)}>Cancel</button>
@@ -763,11 +778,11 @@ function CatalogueRemoval({ onArchived }) {
             {actionError && <p role="alert" className="text-danger mt-3">{actionError}</p>}
             {notice && <p role="status" className="text-success mt-3">{notice}</p>}
          </section>
-      </div>
+      </>
    )
 }
 
-function CatalogueResultsAndLoans({ books, reader }) {
+function CatalogueResultsAndLoans({ books, reader, onEdited, isVisitor, filterLabel }) {
    // null means loading. An empty array means there are no active loans.
    const [loans, setLoans] = useState(null)
    const [loanError, setLoanError] = useState('')
@@ -777,9 +792,17 @@ function CatalogueResultsAndLoans({ books, reader }) {
    const [borrowingId, setBorrowingId] = useState(null)
    const [readingLoan, setReadingLoan] = useState(null)
    const [extendingId, setExtendingId] = useState(null)
+   const [confirmReturnId, setConfirmReturnId] = useState(null)
    const [returningId, setReturningId] = useState(null)
    const [actionError, setActionError] = useState('')
    const [notice, setNotice] = useState('')
+
+   useEffect(() => {
+      if (!notice) return
+
+      const timer = setTimeout(() => setNotice(''), 5000)
+      return () => clearTimeout(timer)
+   }, [notice])
 
    const actionPending =
       borrowingId !== null || returningId !== null || extendingId !== null
@@ -822,11 +845,15 @@ function CatalogueResultsAndLoans({ books, reader }) {
          }
       }
 
-      loadLoans()
+      // Skip a request if React already cleaned up this effect during setup.
+      queueMicrotask(() => {
+         if (!controller.signal.aborted) loadLoans()
+      })
       return () => controller.abort()
    }, [reader, reloadCount])
 
    function refreshLoans() {
+      setConfirmReturnId(null)
       setLoans(null)
       setLoanError('')
       setReloadCount(count => count + 1)
@@ -870,6 +897,7 @@ function CatalogueResultsAndLoans({ books, reader }) {
    }
 
    async function returnLoan(loan) {
+      if (confirmReturnId !== loan.loanId || actionPending) return
       setReturningId(loan.loanId)
       setActionError('')
       setNotice('')
@@ -959,41 +987,54 @@ function CatalogueResultsAndLoans({ books, reader }) {
    return (
       <>
          {books.length > 0 && (
-            <ul className="list-group" aria-label="Catalogue results">
-               {books.map(book => {
-                  const alreadyBorrowed = loans?.some(loan => loan.bookId === book.id)
+            <section aria-labelledby="available-books-heading" className="my-4">
+               <h2 id="available-books-heading">Available books ({books.length})</h2>
+               {filterLabel && <p>Results for {filterLabel}</p>}
+               {isVisitor && (
+                  <p className="text-body-secondary">
+                     Sign in or become a member to borrow e-books.
+                  </p>
+               )}
+               <ul className="list-group" aria-label="Catalogue results">
+                  {books.map(book => {
+                     const alreadyBorrowed = loans?.some(loan => loan.bookId === book.id)
 
-                  let buttonText = 'Borrow'
-                  if (alreadyBorrowed) buttonText = 'Already borrowed'
-                  if (borrowingId === book.id) buttonText = 'Borrowing…'
+                     let buttonText = 'Borrow'
+                     if (alreadyBorrowed) buttonText = 'Already borrowed'
+                     if (borrowingId === book.id) buttonText = 'Borrowing…'
 
-                  return (
-                     <li key={book.id} className="list-group-item">
-                        <strong>{book.title}</strong>
-                        <span className="d-block">{book.author}</span>
+                     return (
+                        <li key={book.id} className={onEdited ? 'list-group-item editable-book' : 'list-group-item'}>
+                           <strong>{book.title}</strong>
+                           <span className="d-block">{book.author}</span>
 
-                        {reader && !memberAccessDenied && (
-                           <button
-                              type="button"
-                              className="btn btn-outline-primary btn-sm mt-2"
-                              disabled={loans === null || alreadyBorrowed || actionPending}
-                              onClick={() => borrowBook(book)}
-                           >
-                              {buttonText}
-                           </button>
-                        )}
-                     </li>
-                  )
-               })}
-            </ul>
+                           {onEdited && (
+                              <BookEditor book={book} onSaved={onEdited} />
+                           )}
+
+                           {reader && !memberAccessDenied && (
+                              <button
+                                 type="button"
+                                 className="btn btn-outline-primary btn-sm mt-2"
+                                 disabled={loans === null || alreadyBorrowed || actionPending}
+                                 onClick={() => borrowBook(book)}
+                              >
+                                 {buttonText}
+                              </button>
+                           )}
+                        </li>
+                     )
+                  })}
+               </ul>
+            </section>
          )}
 
-         {notice && <p role="status" className="mt-2">{notice}</p>}
+         {notice && <p role="status" className="alert alert-success mt-3">{notice}</p>}
          {actionError && <p role="alert" className="text-danger mt-2">{actionError}</p>}
 
          {reader && !memberAccessDenied && (
             <section aria-labelledby="loans-heading" className="my-4">
-               <h2 id="loans-heading">My Loans</h2>
+               <h2 id="loans-heading">My Loans{loans !== null && !loanError ? ` (${loans.length})` : ''}</h2>
 
                <ExpiryNotices reloadCount={reloadCount} />
 
@@ -1031,7 +1072,7 @@ function CatalogueResultsAndLoans({ books, reader }) {
                               type="button"
                               className="btn btn-primary btn-sm mt-2 me-2"
                               disabled={actionPending}
-                              onClick={() => setReadingLoan(loan)}
+                              onClick={() => { setConfirmReturnId(null); setReadingLoan(loan) }}
                            >
                               Read
                            </button>
@@ -1051,10 +1092,35 @@ function CatalogueResultsAndLoans({ books, reader }) {
                               type="button"
                               className="btn btn-outline-secondary btn-sm mt-2"
                               disabled={actionPending}
-                              onClick={() => returnLoan(loan)}
+                              aria-expanded={confirmReturnId === loan.loanId}
+                              onClick={() => {
+                                 setActionError('')
+                                 setConfirmReturnId(loan.loanId)
+                              }}
                            >
-                              {returningId === loan.loanId ? 'Returning…' : 'Return'}
+                              Return
                            </button>
+
+                           {confirmReturnId === loan.loanId && (
+                              <div className="border rounded-3 bg-light p-3 mt-3"
+                                   role="group" aria-labelledby={`return-${loan.loanId}`}>
+                                 <p id={`return-${loan.loanId}`} aria-live="polite">
+                                    Are you sure you want to return <strong>{loan.title}</strong>?
+                                 </p>
+                                 <div className="d-flex flex-wrap gap-3">
+                                    <button type="button" className="btn btn-primary"
+                                            disabled={actionPending}
+                                            onClick={() => returnLoan(loan)}>
+                                       {returningId === loan.loanId ? 'Returning…' : 'Confirm return'}
+                                    </button>
+                                    <button type="button" className="btn btn-outline-secondary"
+                                            disabled={actionPending}
+                                            onClick={() => setConfirmReturnId(null)}>
+                                       Cancel
+                                    </button>
+                                 </div>
+                              </div>
+                           )}
                         </li>
                      ))}
                   </ul>
@@ -1102,7 +1168,10 @@ function ExpiryNotices({ reloadCount }) {
          }
       }
 
-      loadNotices()
+      // Skip a request if React already cleaned up this effect during setup.
+      queueMicrotask(() => {
+         if (!controller.signal.aborted) loadNotices()
+      })
       return () => controller.abort()
    }, [reloadCount, retry])
 

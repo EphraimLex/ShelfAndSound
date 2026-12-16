@@ -1,6 +1,20 @@
 # Shelf & Sound · A developer’s journal
 
-**Ephraim Hakizimana · Days 1–10 · Updated 11 December 2026**
+**Ephraim Hakizimana · Updated 16 December 2026**
+
+## Resume here — Prepare the demonstration
+
+The final entry records the iPad Mini simulation and the portrait correction. Next, check the repository and README against the running project, prepare the presentation and rehearse the demo. Retest landscape after the last patch. Keep the intermittent SQL timeout and physical tablet checks open.
+
+## Earlier investigation — Original EPUBs on demand
+
+**When resuming the loading investigation.** Check the installed epub.js version and the active EpubReader.jsx. Test directory mode with an unpacked, trusted EPUB in a private development fixture. Use the browser Network panel to see which files load on opening and after navigation. Do this before creating tables or installing the earlier storage packages.
+
+**Where we stopped.** The original reader calls /file and buffers the whole publication. One 17.74 MiB retrieval took 2.881 seconds on the server and a later attempt timed out. The cause remains unconfirmed. We verified 37 plain-text sections across three titles. They cannot reproduce the publisher’s illustrations or styling. The requirement applies to every book. Keep the original reading order, markup, CSS, fonts, illustrations and bookmarks.
+
+**Leading proposal, still untested.** See project design §11. Keep epub.js. Treat each original publication resource as a separately retrievable unit. The archive, plain-text reader and local storage experiments are separate from this test. No new migration has been applied for the resource design. Work one step at a time. The earlier plan deferred CSS, local storage and PDF work. Frontend styling resumed on 16 December. PDF implementation follows the presentation.
+
+**Files already reviewed.** The five model and importer files are in needed_files.zip. The session also includes LoanService.cs, ReaderController.cs and the original EpubReader.jsx. Several experimental copies exist. Confirm which version is running before replacing files.
 
 If I reopen Shelf & Sound months from now, the quickest way to recover my place is to run the public catalogue from **Day 3**, then repeat the two-reader experiment from **Day 4**. Together they exercise the React client, the API, SQL Server and a real browser session.
 
@@ -479,3 +493,189 @@ See **Shelf_and_Sound_Design.md, section 8** for the class diagram, the five SOL
 2. Run the offline export. Compare book IDs and sizes with BookEpubs. Require a verified count matching the source. Keep every SQL original.
 3. Open the same active loan three times. Record storage source, access time, ready time and click-to-visible time. Compare with database-only reads.
 4. Repeat access denial, bookmark, upload, archive and restore checks. Verify deletion on a disposable title only. Record results before concluding whether storage caused the delay.
+
+### 15 December — Change of direction for EPUB reading
+
+**Current priority.** Put the local storage rollout above on hold. The member should be able to open the saved passage without waiting for the entire EPUB. PDF implementation remains scheduled after the presentation.
+
+**Design discussion.** We proposed one shared BookChunks table keyed by BookId and ChunkNumber. For an EPUB without useful headings, split at safe paragraph boundaries. Screen size and font size make fixed page groups unreliable. Keep the original file, store resources separately and preserve legacy bookmark locations. Reuse the active-loan rules for every content request.
+
+**Engineering principle.** Program to an interface. IBookChunker prepares sections, a storage contract retrieves them and IBookReaderService coordinates authorised reading. The Open/Closed Principle guides future format additions. Section 10 of the project design contains the schema, request flow and acceptance checks.
+
+**Presentation status.** One full-file retrieval took 2.881 seconds and a later attempt timed out. The root cause remains open. The chunked reader is a proposal. No migration or performance gain has been verified. First compare the existing chapter-text path with the original viewer, then test the illustrated and unchaptered cases.
+
+### 15 December — Bootstrap spacing in the book editor
+
+In `BookEditor.jsx`, the librarian needs to see which label belongs to each input. A small gap separates a label from its input. A larger gap separates the form fields from the action buttons.
+
+| Example from the editor | Effect |
+|---|---|
+| `className="form-control mt-1"` | Adds a small space above the input, below its label. |
+| `className="mt-2"` | Separates the editor container from the book details above it. |
+| `className="d-flex gap-2 mt-3 flex-wrap"` | Adds space above the button group. The buttons have space between them and can wrap onto another line. |
+| `className="text-start border rounded p-3"` | Adds space inside the form border on all four sides. |
+
+#### How to read a spacing class
+
+In `mt-2`, **m** means margin, **t** means top and **2** selects a size from Bootstrap’s spacing scale. Margin creates space outside the border. Padding creates space inside the border, between the border and the content.
+
+| Side | Margin | Padding | Where the space appears |
+|---|---|---|---|
+| Top | `mt-2` | `pt-2` | Above |
+| Bottom | `mb-2` | `pb-2` | Below |
+| Start | `ms-2` | `ps-2` | Left in a left-to-right layout |
+| End | `me-2` | `pe-2` | Right in a left-to-right layout |
+| Horizontal | `mx-2` | `px-2` | Left and right |
+| Vertical | `my-2` | `py-2` | Top and bottom |
+| All sides | `m-2` | `p-2` | All four sides |
+
+#### Default Bootstrap spacing scale
+
+The number selects a preset size. The pixel equivalents below assume a root font size of 16 px. One `rem` equals the root element’s font size.
+
+| Class | Top margin | Equivalent at 16 px |
+|---|---:|---:|
+| `mt-0` | 0 | 0 px |
+| `mt-1` | 0.25rem | 4 px |
+| `mt-2` | 0.5rem | 8 px |
+| `mt-3` | 1rem | 16 px |
+| `mt-4` | 1.5rem | 24 px |
+| `mt-5` | 3rem | 48 px |
+
+### 15 December — Evening checkpoint for 16 December
+
+Tests 1–4 passed. Both EPUB registration methods worked. The API started after AUTO_CLOSE was disabled, but the cause of the earlier timeout remains unconfirmed.
+
+**First priority tomorrow — frontend CSS and Bootstrap styling**
+
+- [ ] Make catalogue titles easy to scan and give account forms clear labels, visible keyboard focus and consistent button spacing.
+- [ ] Highlight due dates in My Loans and separate Read, Extend and Return. Keep reader controls and Save my place visible and easy to tap.
+- [ ] Group librarian fields, distinguish file and URL registration, and show feedback beside the relevant form. Check Edit, Save changes and Cancel.
+- [ ] Complete Test 6 on desktop, tablet and phone. Check tablet portrait and landscape, rotation, wrapping, reader controls and reopening a saved passage.
+
+**Remaining functional checks**
+
+- [ ] Test 5. Verify the latest BookEditor.jsx locally. Enter in Publication year should focus Save changes. A second press should save. Reopen after refreshing and check metadata. Verify Cancel and librarian-only access.
+- [ ] Verify active loans, borrowers and due dates. Archive a book, check the public catalogue and restore it.
+- [ ] Review registration feedback, the Clear button, password and duplicate-account messages, and the long NASA upload.
+- [ ] Finish documentation, GitHub updates and the presentation.
+
+## 16 December 2026 — Frontend styling and the archive workflow
+
+The most useful test today was reopening *The Time Machine* after restoration. I could borrow it again without uploading the EPUB, continue from my saved passage and navigate in both directions. The original formatting was still visible. This checked the reader’s experience as well as the catalogue entry.
+
+### Interface changes
+
+- **Visitors.** Bootstrap loads before `index.css`. The dark green header now says “Your digital library for borrowing and reading e-books.” Search, Show all books and Clear sit together. Available books shows the count and results in one panel. Visitors see how to become eligible to borrow.
+- **Members.** My Loans displays the active count once loaded. Due dates are highlighted. Return opens a question naming the book. Cancel leaves the loan active. Only Confirm return sends the request. Successful borrowing, extension and return messages disappear after five seconds.
+- **Librarians.** Registration uses two columns on wider screens and stacks on small screens. The optional publication year uses the existing nullable Book.PublicationYear property. Library administration groups loan monitoring and archive actions. Edit sits beside each title on wider screens, with the expanded form spanning the row.
+- **Verification.** Local builds completed without errors. Simulated frontend checks covered the loan count, notification timer, return confirmation and year validation, including blank, 1, 9999, 0, 10000 and a fractional value. A duplicate archive action disappeared after a page refresh. The two local JSX files contained only one instance of the control. The cause was not established.
+
+### Agreed vocabulary from 14 December
+
+| Interface text | Meaning |
+|---|---|
+| Move to archive | Hide an eligible title from the public catalogue while retaining its record and reading history. |
+| View archive | Open the list of archived titles. |
+| Archived books | Heading for that list. |
+| Restore to catalogue | Make one or more archived titles available again. |
+| Delete permanently | Irreversibly delete one archived title after explicit confirmation. |
+
+These labels supersede earlier interface wording in this journal. Existing API paths such as `/api/librarian/removed-books` remain unchanged.
+
+### Repeating the checks
+
+Use a development database, a librarian account and a member account. Start the API and React client. Record the initial counts and book IDs. Use a book with a saved bookmark and no active loans for restoration. Reserve a separate disposable title for permanent deletion.
+
+1. **Inspect active loans.** Sign in as librarian and choose View borrowed books. Compare the count with the rows, check the borrower, borrowed date and due date, and verify ascending due dates. Today the five rows covered three borrowers. The dates ran from 10 to 15 January 2027, each 30 days after borrowing.
+2. **Archive.** Choose Move to archive, search by title for “time”, select *The Time Machine* by H. G. Wells and confirm. Open View archive. The Standard Ebooks edition appeared with ID prefix `7aadaefa` and an archive time of 16 December 2026 at 10:30. For an independent visibility check, search the public catalogue in a signed-out session before restoring. Record whether the title is absent.
+3. **Restore.** Select only that edition and choose Restore to catalogue (1). Refresh the archive and catalogue. Sign in as the member who saved the bookmark, borrow the book again and choose Read → Continue from saved place. Compare the passage and formatting with the original and navigate both ways. This reading check passed.
+4. **Check permanent deletion.** Use only a disposable archived title. First choose Delete permanently… and Cancel, then refresh to check that the title remains. To test deletion, reselect the disposable title, verify its ID and confirm. Today the application reported that *Archive Test* by Test Author (ID prefix `6e21fc35`) was permanently deleted. *The Harbour* remained archived. The cancellation result was not recorded separately. Create a fresh disposable title for a repeat run.
+
+### SQL Server verification
+
+In SSMS, select `ShelfAndSoundDb`, open New Query and run the following read-only query with F5. Substitute the corresponding titles when using new test data.
+
+```sql
+SELECT Id, Title, Author, ArchivedAt
+FROM dbo.Books
+WHERE Title IN ('Archive Test', 'The Harbour', 'The Time Machine');
+```
+
+The query returned two rows.
+
+| Title | Observed result | Interpretation |
+|---|---|---|
+| The Time Machine | ID prefix 7AADAEFA, ArchivedAt NULL | The same title was restored to active status. |
+| The Harbour | ID prefix 79E0AC25, ArchivedAt populated | The comparison title remained archived. |
+| Archive Test | No matching row | The deleted title was absent from dbo.Books. |
+
+The query checked only dbo.Books. It did not verify deletion of EPUB resources, chapters, bookmarks, past loans or expiry notices. For a repeat test, capture the full book and loan IDs before deletion so related rows can be checked afterwards.
+
+### Next checks
+
+- [ ] Test reader controls, rotation, text wrapping and bookmark recovery on a tablet, then check the phone layout.
+- [ ] Register a book with a year and another without one. Reopen after refresh and compare the stored values. Complete Test 5 for Enter, Save changes, Cancel and librarian-only access.
+- [ ] Record signed-out catalogue visibility while archived, multi-book restoration, cancellation and related-record cleanup using disposable data.
+- [ ] Finish the registration feedback and large EPUB checks, then update the project documentation, GitHub and presentation.
+
+## 16 December 2026 — Reader diagnosis and design decision
+
+*Differential Geometry* opened after restarting the API. An earlier cancellation in GetBookmarkAsync did not establish the cause. An active loan may legitimately have no bookmark.
+
+Repeated scrolling in *Hubble Focus* produced a SQL execution timeout in GetResourceAsync at line 114. The clustered primary key covers BookId and ResourcePath. The 262 resources total 67.96 MiB, including 176 PNG and JPEG files. A later breakpoint showed META-INF/container.xml with cancellation false. That observation does not identify the timed-out resource.
+
+The package OEBPS/content.opf declares pre-paginated layout, landscape orientation and spreads in both orientations. It has 70 spine entries and the database has 71 XHTML resources. Only about 11 pages appeared accessible during the initial test. The cause remains open.
+
+**Decision before implementation.** Use a React provider to inject a factory and a shared reader contract with separate fixed-layout and reflowable strategies. Keep server responsibilities in the existing ASP.NET Core container. See design §12.
+
+**Next test.** Use Hubble to navigate beyond entry 11 to the last entry, go back, zoom, rotate and reopen a saved location. Compare with The Time Machine. If the timeout recurs, capture the failing resource URL, request duration and matching API log without pausing every request. Record the results before declaring either issue resolved.
+
+### 16 December — Desktop reader results and tablet handoff
+
+The React provider now injects the reader factory. The production build completed with a bundle-size warning. The fixed-layout strategy displayed the NASA cover and facing pages. The counter passed the previous stopping point and reached 70. At entries 20–21 the reader displayed 150% zoom. Returning to My Loans initially triggered a cancelled expiry-notice request. A guard now skips requests whose effect already ended during setup. The return and resume test then passed. The trigger for the original cancellation is unconfirmed.
+
+The API stores the reading location. A separate browser preference records fixed-layout zoom for the current loan when Save my place succeeds. Reopening at the saved zoom passed. The centring adjustment scrolls horizontally to the middle of the enlarged spread. The Time Machine and Differential Geometry appeared to work on desktop. Their font controls now step to multiples of ten from old values such as 95% and 105%. Pressing the percentage resets text size to 100%.
+
+**Performance remains open.** A synchronous resource lookup was tried after SQL timeouts. One run reached entry 70, then a later backward navigation timed out even with synchronous execution. A subsequent run appeared successful. The captured SQL batch inspected database metadata and did not identify the failing resource. Neither the debugger nor competing database activity was established as the cause. The synchronous lookup occupies a request thread and checks cancellation only before and after the query.
+
+**Tablet update prepared.** Replace EpubReader.jsx and add reader.css beside it. The toolbar groups navigation and zoom separately and keeps Back to My Loans and Save my place together at tablet widths. Simulated control checks passed. Browser layout, touch and rotation are pending.
+
+1. Run npm run build, then npm run dev. In Chrome device mode try 768 × 1024 and 1024 × 768. Repeat on a physical tablet when available.
+2. Open Hubble Focus, reach 20–21, zoom to 150%, pan to both edges and rotate. Check that the same content stays accessible even if a spread becomes one page. Navigate both ways, save, exit and resume on the same device and loan.
+3. Open The Time Machine. Try 90%, 100% and 110%, reset, scroll, rotate and save. Reopen at the same passage. Check a formula or illustration in Differential Geometry.
+4. Confirm controls remain visible, the background stays still and no buttons overlap. Record any timeout separately with request path, timing and API log.
+
+## 16 December 2026 — Tablet simulation and portrait correction
+
+**What changed.** The fixed-layout reader now centres individual portrait pages and clips artwork to the page boundary. The reflowable reader retains the publisher’s paragraph styling and adapts line width to the screen. The two strategies use the factory injected by ReaderProvider. The [design document](Shelf_and_Sound_Design.md) describes the interface and dependencies in sections 12–13.
+
+### Reproduce the tablet test
+
+1. Run the API without resource breakpoints and start the React client. Open Chrome DevTools with F12 and toggle the device toolbar with Ctrl + Shift + M. Choose iPad Mini, refresh and sign in as a member with both books on loan.
+2. Open *Hubble Focus*. Navigate to entry 42, select 175% zoom and save. Leave the book and continue from the saved place in the same browser and loan. Check that the toolbar displays 42 / 70 and 175%.
+3. Rotate without closing the reader. Confirm that entry 42 remains visible alongside 43. Reset zoom by tapping the percentage and check the whole spread. Rotate back to portrait and compare the side margins.
+4. Open *The Time Machine* at 100%. Compare the chapter opening in both orientations. Check text wrapping, the chapter heading, paragraph indentation and access to A−, A+, Save my place and Back to My Loans.
+
+### Results and evidence
+
+| Check | Observation |
+|---|---|
+| Hubble at 175% | [Portrait](screenshots/hubble-zoom-portrait.webp) showed 42 / 70. [Landscape](screenshots/hubble-zoom-landscape.webp) showed 42–43 / 70 and retained 175%. |
+| Hubble at 100% | [Landscape](screenshots/hubble-landscape.webp) fitted the complete spread. After rotating back, the [initial portrait page](screenshots/hubble-portrait-offset.webp) had a large left margin and almost no right margin. |
+| First adjustment | The page was centred, but [galaxy artwork crossed the right margin](screenshots/hubble-portrait-overflow.webp). |
+| Second adjustment | Clipping the single-page frame produced even margins on the [final portrait view](screenshots/hubble-portrait.webp). |
+| Reflowable text | Chapter I wrapped within the viewport in both screenshots below. The visible toolbar included font size, reset, saving and return controls. |
+
+![The Time Machine at 100% in portrait](screenshots/time-machine-portrait.webp)
+
+![The Time Machine at 100% in landscape](screenshots/time-machine-landscape.webp)
+
+### Remaining checks before presentation
+
+- [ ] Repeat landscape after the clipping change. At 175%, pan to both edges and verify the same passage after saving and reopening.
+- [ ] Check physical tablet gestures and rotation when a device is available. Chrome simulation provided the screenshots. Differential Geometry was checked on desktop only.
+- [ ] Rehearse forward and backward navigation without breakpoints. Record any recurrence of the SQL timeout separately from visual layout issues.
+- [ ] Review GitHub and README setup instructions, finish slides and rehearse the live demonstration.
+
+Keep the screenshots folder beside both Markdown files when copying them into the repository.

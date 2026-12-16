@@ -1,8 +1,10 @@
 # Shelf & Sound — E-book Lending Library
 
-**Project design · 1–15 December 2026**  
+**Project design · 1–16 December 2026**  
 **Student:** Ephraim Hakizimana  
 **Delivery:** Individual full-stack prototype, three weeks
+
+> **Current implementation — sections 12 and 13.** The browser selects one of two EPUB readers from the publication metadata. Sections 9–11 preserve earlier storage options and experiments. Use section 13 for the verified behaviour and open issues.
 
 ## 1. Purpose and scope
 
@@ -10,10 +12,10 @@
 
 Shelf & Sound lets visitors discover e-books, members borrow and read them in a browser, and librarians manage the collection. A member can save a passage, close the book and resume it later. The same published edition can serve several readers at once, each with a separate loan and reading position.
 
-| Status on 15 December 2026 | Scope |
+| Status on 16 December 2026 | Scope |
 |---|---|
-| Demonstrated | Public catalogue search, member accounts, EPUB import, borrowing, reading, bookmarks, returns, extensions, librarian loan monitoring and blocking an archive attempt during an active loan. |
-| Integration or verification pending | Complete archive and restoration tests, permanent deletion on a disposable title, tablet checks, format handlers and verified local storage. Opening a large EPUB has intermittently timed out. |
+| Demonstrated | Public catalogue search, member accounts, EPUB import, borrowing, reading, bookmarks, returns, extensions, librarian loan monitoring blocking an archive attempt during an active loan, archiving, restoration and permanent deletion of a test title. Both EPUB layouts were demonstrated on desktop and in Chrome tablet simulation. |
+| Integration or verification pending | Physical tablet checks, multi-book restoration, related-record cleanup after deletion and the intermittent resource timeout. |
 | After the presentation | PDF reading and a format registry. Audiobooks, HTML and text-to-speech are possible later extensions. |
 
 Sections 2–6 describe the roles, reader journey and application design. Section 7 covers verification. Sections 8–9 explain the format and storage changes, including what remains to be tested.
@@ -57,11 +59,11 @@ The wireframe records the early design. The current workflow uses a shared catal
 | Catalogue | Search by title or author, browse by first letter, show all books or clear the results. Members can borrow an available title. |
 | Account | Register, sign in, reveal or hide a password, check the session and sign out. |
 | My Loans | Show active titles, due dates, reading, extension and return actions. Show expiry notices even when no loans remain active. |
-| EPUB reader | Display the original book with epub.js. Offer scrolling, font size controls, a saved passage and a way back to My Loans. |
-| Register book | Supply title, author, optional sort name and edition. Choose one EPUB file or an approved direct Standard Ebooks link. Show the result beside the form. |
+| EPUB reader | Display the original book with epub.js. Offer scrolling and text sizing for reflowable books, or page navigation and zoom for fixed layouts. Both support Save my place and Back to My Loans. |
+| Register book | Supply title, author, optional sort name, edition and publication year. Choose one EPUB file or an approved direct Standard Ebooks link. Show the result beside the form. |
 | View borrowed books | List the title, author, edition when present, borrower email, borrowing date and due date. Sort by earliest deadline. Allow refresh and hide. On narrow screens, use one card per loan. |
-| Remove from catalogue | Open a single librarian search panel. Choose title or author, select a book and confirm removal. Explain a refusal when a loan is active. |
-| View removed books | List archived titles, allow multiple selections for restoration and limit permanent deletion to one confirmed title. |
+| Move to archive | Open a single librarian search panel. Choose title or author, select a book and confirm the move to the archive. Explain a refusal when a loan is active. |
+| View archive | Under Archived books, choose Restore to catalogue for one or more titles. Delete permanently requires one selected title and explicit confirmation. |
 
 ### Catalogue and archive workflow
 
@@ -103,11 +105,12 @@ The Vite development server forwards `/api` calls to the ASP.NET Core API. The b
 | `DELETE /api/librarian/removed-books/{id}?archivedAt=…` | Permanently delete the matching archived version. |
 | `GET /api/me/loans` and `POST /api/me/loans` | List personal active loans or borrow a book. |
 | `POST /api/me/loans/{loanId}/extend` or `/return` | Extend or return the member’s loan. |
-| `GET /api/me/loans/{loanId}/file` | Deliver the protected EPUB. |
+| `GET /api/me/loans/{loanId}/resources/{path}` | Retrieve an individual publication resource for the loan. |
+| `GET /api/me/loans/{loanId}/file` | Deliver the protected EPUB for the full-file fallback. |
 | `GET` and `PUT /api/me/loans/{loanId}/bookmark` | Retrieve or save a member’s reading position. |
 | `GET /api/me/loans/{loanId}/chapters` and `…/chapters/{number}` | Retrieve the chapter list or individual chapter text. |
 
-The current React reader fetches the bookmark and opens the complete EPUB. Navigation and font changes use the loaded book. A return or expiry blocks subsequent API access. Bytes already delivered to the browser cannot be recalled.
+The React reader requests the bookmark and opens the package through the protected resource endpoint. The complete EPUB is available as a fallback. A return or expiry blocks subsequent API access. Bytes already delivered to the browser cannot be recalled.
 
 ### Database relationships
 
@@ -115,6 +118,7 @@ The current React reader fetches the bookmark and opens the complete EPUB. Navig
 erDiagram
     USER ||--o{ LOAN : holds
     BOOK ||--o{ LOAN : concerns
+    BOOK ||--o{ BOOK_RESOURCE : supplies
     BOOK ||--o{ CHAPTER : contains
     BOOK ||--o| BOOK_EPUB : stores
     BOOK ||--o{ READING_BOOKMARK : identifies
@@ -194,7 +198,7 @@ Serialize borrowing decisions for the same member and title within a transaction
 - Return the final active loan, archive the title, confirm absence from search and restore it. Repeat with multiple archived titles.
 - On a disposable record, verify direct permanent deletion is refused while the title is active. Archive it, cancel deletion once, then confirm and inspect all related records.
 
-Track implementation in GitHub Projects. The final submission includes source code, a README with local setup and run instructions, database setup material as needed, the project plan and presentation. Demonstrate the EPUB journey from catalogue search to borrowing, reading, saving a passage, reopening and returning the book. Explain the storage experiment using measured results. Identify any unresolved timeout explicitly. Mention PDF only as future work.
+Track implementation in GitHub Projects. The final submission includes source code, a README with local setup and run instructions, database setup material as needed, the project plan and presentation. Demonstrate the EPUB journey from catalogue search to borrowing, reading, saving a passage, reopening and returning the book. Explain the observed whole-file timings and how to test the proposed reader. Identify any unresolved timeout explicitly. Mention PDF only as future work.
 
 ## 8. Extending Shelf & Sound to new formats — 14 December 2026
 
@@ -275,7 +279,7 @@ Archiving hides the title and retains content. Restoration can return several ti
 
 **Before the presentation**
 
-1. Prioritise repeatable EPUB opening. Compare local and database reads of the same illustrated title using section 9.3. Keep the last verified configuration available for the demonstration.
+1. Prioritise repeatable EPUB opening. Compare whole-file and on-demand reading using section 10.5 when the prototype is ready. Keep the last verified configuration available for the demonstration.
 2. Check EPUB upload, approved links, invalid file rejection, loan access, saved passages and the archive workflow. Use disposable titles for deletion tests.
 3. Rehearse the EPUB demonstration. Use the architecture diagram to explain how interfaces allow future extensions. The presentation build requires no PDF packages, PDF tables or new reader registry.
 
@@ -285,9 +289,9 @@ Archiving hides the title and retains content. Restoration can return several ti
 2. Add a PDF handler and reader. Test access, reading, saved pages, returns, expiry, archive, restoration and deletion for both formats.
 3. Verify that registering a test handler requires no changes to loan rules or dispatch logic.
 
-## 9. Storage decision • 15 December 2026
+## 9. Deferred alternative — local EPUB storage
 
-**Status.** Implementation prepared for the development machine. Integration, measured performance and export are pending. The 8 GB machine is the design constraint.
+**Status on 16 December 2026.** The local storage package is on hold. Section 10 describes the current proposal. The instructions below apply only if we revisit this alternative. The 8 GB machine is the design constraint.
 
 The reader requested one full file per opening and used epub.js for navigation. A 17.74 MiB EPUB took 2.881 seconds for one server read. Another attempt timed out at ExecuteReaderAsync. The earlier 2 ms query measured length only. The SQL wait snapshot did not identify which request belonged to the reader. These observations motivated an experiment, not a confirmed diagnosis.
 
@@ -306,7 +310,7 @@ flowchart TD
     G --> F
 ```
 
-MirroredBookStorage composes LocalFileStorage and DatabaseBookStorage. Registration uses dependency injection. Future cloud storage can implement the same contract. The handler and storage abstractions solve different problems. PDF support, a general format registry and streaming imports for large audio files remain separate work. The current reader still needs the entire EPUB in browser memory.
+MirroredBookStorage composes LocalFileStorage and DatabaseBookStorage. Registration uses dependency injection. Future cloud storage can implement the same contract. The handler and storage abstractions solve different problems. PDF support, a general format registry and streaming imports for large audio files remain separate work. The earlier reader loaded the entire EPUB into browser memory. Section 12 describes the replacement.
 
 ### 9.2 Lifecycle
 
@@ -315,7 +319,7 @@ The offline export computes a SQL SHA-256 digest and checks the temporary local 
 Record three time measurements per title using the README checklist. Compare the same loan and machine with local and database-only reads. If access time remains high, investigate SQL authorisation queries separately from file delivery.
 
 
-### 9.3 Rollout and recovery
+### 9.3 Rollout and recovery if this alternative is revisited
 
 1. Back up the development database and commit the project. Integrate the combined storage package, update the loan interface to return a stream and register services once.
 2. Stop the running API. From the API project, build and run `dotnet run --no-launch-profile -- --check-storage`. Confirm the self-test passes before exporting.
@@ -324,3 +328,160 @@ Record three time measurements per title using the README checklist. Compare the
 5. For a read-path rollback, set `BookStorage:DatabaseReadsOnly` to `true` and restart. Writes and permanent deletion still affect both stores. A full rollback requires reverting the code and retaining the database originals.
 
 Local files reside under the application account’s local data folder, outside the web root. Protect both files and checksums with operating-system permissions. The local reader verifies each file before streaming. This adds a disk pass. The SQL fallback still buffers an entire book. A successful export alone does not demonstrate that the timeout is resolved.
+
+
+## 10. Proposed EPUB reading on demand — 15 December 2026
+
+**Decision for the presentation.** Focus on opening an EPUB at the requested passage. Keep SQL Server and the original published file. Defer local file migration, PDF, audio and visual redesign. The design below has not yet been implemented or benchmarked.
+
+### 10.1 What we observed
+
+When a member selected **Read** for *Alice’s Adventures in Wonderland*, the earlier viewer requested the bookmark and the full 18,598,970-byte EPUB (17.74 MiB). One server retrieval took 2.881 seconds. A subsequent attempt timed out while executing the database command. The 2 ms size query read the length only. We have no confirmed root cause. The browser uses the loaded file for navigation, so changing chapters does not normally download the book again.
+
+The existing chapter endpoints can already return individual stored texts. They provide a useful baseline for a text-only test. A faithful reading experience must also handle styling, images and links. The proposed change reduces what the reader needs before it can show the first passage.
+
+### 10.2 Import once and preserve reading order
+
+1. Validate the EPUB and retain its original bytes in `BookEpubs`. Read the package spine to establish the publisher’s reading order. A navigation heading may cover several documents, or several chapters may share one document.
+2. Prefer chapter or section boundaries. For a long or unchaptered section, split at safe paragraph boundaries using a configurable size target. Keep a figure with its caption, preserve list and table structure, and allow oversized indivisible blocks. Generate balanced markup for each fragment.
+3. Keep the original document path and source anchors. Map cross-references to their destination chunk and anchor. Store shared resources once per book, with paths resolved relative to their original document or stylesheet.
+4. For existing titles, build the derived records alongside the current reader. Check reading order, resource links and saved positions before switching a title. Keep the original EPUB and existing chapter records available for rollback.
+
+**Why not pages 1–30?** The same passage may appear on page 12 on a laptop and page 19 on a tablet. These illustrative numbers change with font size and screen width. The source paragraph stays the same.
+
+### 10.3 Proposed relational model
+
+Use one shared `BookChunks` table. Each imported title adds rows. The pair `(BookId, ChunkNumber)` identifies a reading unit, so different books can each have a chunk 1.
+
+```mermaid
+erDiagram
+    BOOK ||--o| BOOK_EPUB : retains
+    BOOK ||--o{ BOOK_CHUNK : contains
+    BOOK ||--o{ BOOK_RESOURCE : includes
+    BOOK ||--o{ READING_BOOKMARK : has
+    USER ||--o{ READING_BOOKMARK : saves
+    BOOK_CHUNK |o--o{ READING_BOOKMARK : locates
+```
+
+| Table | Keys and content | Purpose |
+|---|---|---|
+| Books | Existing BookId represented by Books.Id | Keep catalogue identity, availability and loans stable. |
+| BookEpubs | BookId, EpubData | Retain the original for reprocessing and rollback. |
+| BookChunks | Composite primary key (BookId, ChunkNumber), Title, Content, SourcePath | Retrieve one ordered, sanitised XHTML fragment. Allow a missing title for unchaptered content. |
+| BookResources | Unique (BookId, ResourcePath), ContentType, Data | Supply an illustration, font or stylesheet when needed. Use a resource ID and indexed path digest if long paths exceed SQL Server index limits. |
+| ReadingBookmarks | Existing primary key (MemberId, BookId), Location, nullable ChunkNumber | Keep each member’s saved location. When present, the chunk reference must belong to the same book. |
+
+For example, the illustrative keys (A, 1), (A, 2) and (B, 1) represent three rows in one table. A reader resuming at (A, 2) can request that row directly. A chunk can reference several resources, and different chunks can reuse the same resource.
+
+Preserve each existing epub.js location string. Resolve its original source position to a chunk and an anchor before writing the optional chunk number. Never assume that the same epub.js identifier applies unchanged to a split document. If mapping fails, offer the original reader and preserve the bookmark. Rebuild mappings if the chunking algorithm changes.
+
+### 10.4 Interfaces and request flow
+
+| Contract | Responsibility |
+|---|---|
+| IBookChunker | Convert validated content into ordered fragments, resource references and source positions. EpubChunker is the first proposed implementation. |
+| IBookStorage | Provide the chunk and resource operations required by this design. The deferred package has a whole-file contract. Keep those operations separate through a narrow chunk repository if both versions coexist. |
+| IBookReaderService | Check the member’s loan, resolve the requested position and request only the necessary data through the storage abstraction. |
+
+**Program to an interface.** Inject the storage contract into the reader service. A test implementation can record which chunks the reader requests. **Open/Closed Principle.** A future format can provide a new handler, chunking strategy and reader registration. Loan ownership, return, extension and expiry rules stay in the lending service. Initial refactoring and registration are expected.
+
+```mermaid
+flowchart TD
+    A[Member selects Read] --> B{Active loan owned by member?}
+    B -->|No| C[Deny access]
+    B -->|Yes| D{Mapped bookmark?}
+    D -->|Yes| E[Fetch saved chunk]
+    D -->|First visit| F[Fetch first chunk]
+    D -->|Unmapped legacy location| G[Offer original reader]
+    E --> H[Render passage and required resources]
+    F --> H
+    H --> I[Check loan again on next request]
+```
+
+For each chunk, image, stylesheet and bookmark request, derive BookId from the authenticated member’s active loan. Reject expired, returned, archived or unrelated access. Restrict resource paths to the same book, isolate untrusted markup, disable scripts and prevent external requests. Render the current chunk first. Near its end, optionally fetch the next chunk and release distant chunks to limit memory use.
+
+Archiving retains all derived records. Restoration makes them available again. Permanent deletion must remove chunks and resources together with bookmarks and the original data under the existing archive-only rules.
+
+### 10.5 How to verify the proposal
+
+- Compare the original reader, the existing chapter-text option and the proposed reader on the same machine and loan. Record cold and repeat runs separately. Measure click to visible passage, transferred bytes, API duration and failures. Only compare timings with the same start and end points.
+- On first opening, confirm that no whole-file request occurs and that the first chunk appears before optional prefetch. Resume from a middle chunk without requesting every earlier chunk.
+- Test a book without chapter headings, an illustrated book, internal links, a font change and tablet rotation. Check for skipped or duplicated paragraphs, missing images and incorrect bookmarks.
+- Verify that another member cannot access a borrower’s resources. Return or expire the loan and repeat the request. Test archive, restore and permanent deletion on a disposable title.
+- **Presentation evidence.** Report the measured whole-file result and the observed timeout. Claim an improvement only after collecting comparable results. If the prototype is incomplete, show the design and identify the remaining tests.
+
+### 10.6 Library-wide reading requirement
+
+**Every current and future catalogue title must use the same reading workflow.** The active loan identifies the book. Its stored reading order and the member’s bookmark determine the starting section. Never select a starting chapter by title, hard-coded ID or an assumed number of introductory sections.
+
+| Title in the development database | Stored text sections | Largest section (KiB) |
+|---|---:|---:|
+| Alice’s Adventures in Wonderland | 18 | 27.09 |
+| The Harbour | 2 | 0.37 |
+| The Time Machine | 17 | 69.85 |
+
+The 15 December database query returned 37 text rows. These include front matter and end matter. The first numbered chapter occurs at row 4 within Alice and row 2 within The Time Machine. The Harbour has stored chapters without an original EPUB in the earlier file inventory. This makes it a useful test of whether reading depends on downloading an original file.
+
+Start by testing the existing chapter API for all three titles. It retrieves each section using the loan and chapter number. For future imports, test a single long document without headings and split oversized text at safe boundaries. Confirm that books with no usable text sections have an explicit alternative or a clear import error. An inner join omits books with zero chapter rows, so check catalogue coverage with a left join. Text row sizes exclude images and styling and do not measure reading speed.
+
+## 11. Earlier experiment — Deliver original EPUB resources on demand
+
+**Decision under evaluation.** Preserve each publication as supplied. Start with the publisher’s existing XHTML documents and the resources they reference. A reflowable book has no stable group of 20 display pages across screen sizes. A single very large XHTML document may still require further work. Keep the original EPUB and existing bookmark data throughout the experiment.
+
+### First test, before a migration
+
+1. Confirm which EpubReader.jsx and epub.js version are running. Use an isolated, trusted development fixture with the original EPUB paths intact. Keep library files outside public static folders.
+2. Open the unpacked publication using directory mode. Record the initial requests and bytes before the first readable passage. Check that the full /file download is absent. Navigate to a later section and observe additional requests.
+3. Check images, fonts, styling, internal links, changing font size and reopening a saved passage. Compare with the original viewer. Repeat with a second publication of different structure. A chapter-only sample cannot test EPUB fidelity.
+4. Proceed only after checking the evidence. If directory mode fetches too much, investigate a custom resource loader or Foliate-js before developing a custom renderer.
+
+### If the test succeeds
+
+Consider one shared BookResources table with BookId, ResourcePath, ContentType and Data. Preserve exact internal paths and enforce uniqueness per book. Retain BookEpubs as the original and Chapters for existing features. Use IBookResourceStorage for lookup and a loan-scoped API such as GET /api/me/loans/{loanId}/resources/{**path}. Derive the book from the authenticated member’s active loan on each request. Reject traversal and cross-book access. Isolate publication content, keep scripts disabled and prevent untrusted external loads. Verify denial after return or expiry.
+
+This is a candidate design. No performance gain, bookmark compatibility or complete rendering fidelity has been demonstrated. Present the timeout as an observation and the new approach as a hypothesis until tested.
+
+## 12. Reader interface and dependency injection — 16 December 2026
+
+**Decision.** A publication supplies content, spine order and layout metadata. A reader strategy implements the reading contract. React owns the toolbar and reading session. ASP.NET Core continues to resolve server services through its existing DI container and constructor injection. Rendering runs in the browser, so no C# rendering services are registered.
+
+The React composition root provides a factory through context. It injects the EPUB engine and an ordered registry of strategies. Each open book receives its own reader instance. The factory uses package metadata to select a strategy. Reflowable books use continuous scrolling and font size controls. Fixed layouts use paginated navigation and proportional zoom. The shared session handles authorization failures, bookmark requests, cleanup and the explicit full-file fallback. Store EPUB CFIs, never a screen number, as bookmarks. Future PDF work requires a PDF loader and reader registration, plus API support.
+
+
+### Responsibilities and lifetime
+
+| Component | Responsibility |
+|---|---|
+| `main.jsx` and `ReaderProvider.jsx` | Wrap the React application in a provider. Supply a default factory or inject a substitute for testing. |
+| `publicationReaders.js` | Register the fixed-layout and reflowable strategies. Select by package layout, defaulting to reflowable when absent. Create an independent session for each open publication. |
+| `EpubReader.jsx` | Open the loan, offer a saved position, select the appropriate controls, save the current location and release the session when the reader closes. |
+| `reader.css` | Arrange the toolbar and reading viewport. Keep navigation, zoom and saving accessible on narrower screens. |
+| ASP.NET Core | Resolve loan and storage services through constructor injection. Check access, serve original resources and persist bookmarks. |
+
+The browser contract is a JavaScript object documented with JSDoc. The factory exposes `createBook` and `createReader`. The session exposes `fixed`, `display`, `move`, `setSize`, `bookmark` and `close`. The publication supplies data. The strategies supply behaviour.
+
+### Opening and resuming a loan
+
+1. Request the bookmark for the signed-in member’s loan. A first reading can have no saved location.
+2. Resolve the package path from `META-INF/container.xml`. Open the OPF with epub.js and retrieve resources as needed. The reader offers a full-file fallback when the initial resource route fails.
+3. For reflowable content, scroll continuously and adjust text size from 75% to 200%. For fixed layout, use Previous and Next and scale the whole page or spread from 100% to 300%. Select the displayed percentage to reset to 100%.
+4. Save an EPUB Canonical Fragment Identifier (CFI) through the bookmark endpoint. For a spread, save its starting location. The browser stores fixed-layout zoom per loan. Another device can retrieve the passage without inheriting that zoom. Reflowable text size is a separate browser preference.
+5. On exit, release the book and its resize observer. The My Loans view skips requests when React has already cleaned up the corresponding effect.
+
+## 13. Tablet layout and verification — 16 December 2026
+
+At tablet widths the toolbar can use two rows. The title shortens with an ellipsis when space is limited. The controls have a minimum target size of 44 × 44 CSS pixels. For fixed-layout books that allow spreads, epub.js uses available width with a configured 900-pixel spread threshold. The 70-entry Hubble counter follows the spine. It counts reading-order entries, which can differ from printed page numbers.
+
+**Portrait correction.** On a single portrait page, the reader measures spare width inside the frame and shifts the rendered page to leave half on either side. It clips artwork that would extend into the margins. Rotation clears the adjustment before recalculation. The stored EPUB stays unchanged.
+
+| Chrome iPad Mini simulation | Observed result |
+|---|---|
+| Hubble at 100% | [Portrait entry 42](screenshots/hubble-portrait.webp) has even margins after correction. The [landscape spread](screenshots/hubble-landscape.webp) shows 42–43 together. |
+| Hubble at 175% | Rotation retained entry 42 and the displayed zoom. The enlarged spread extends beyond the viewport. |
+| The Time Machine at 100% | [Portrait](screenshots/time-machine-portrait.webp) and [landscape](screenshots/time-machine-landscape.webp) show text wrapping to the available width with the toolbar visible. |
+
+![Centred Hubble page 42 in simulated portrait mode](screenshots/hubble-portrait.webp)
+
+![Hubble spread 42–43 in simulated landscape mode](screenshots/hubble-landscape.webp)
+
+**Limits.** The final margin correction was visually confirmed in portrait. Repeat the landscape check with that build. Confirm touch panning, bookmark recovery after rotation and controls on a physical tablet. Desktop testing reached entry 70, but backward navigation also triggered a SQL timeout. A later successful run does not establish a fix. Capture the resource path, request duration and matching API and database activity if it recurs.

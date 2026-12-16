@@ -1,10 +1,35 @@
-import { useEffect, useRef, useState } from 'react'
-import ePub from 'epubjs'
+import { useContext, useEffect, useRef, useState } from 'react'
+import './reader.css'
+import { ReaderContext } from './ReaderProvider.jsx'
 
 const fontSizeKey = 'shelf-and-sound.reader.font-size'
 const minimumFontSize = 75
 const maximumFontSize = 200
 const fontSizeStep = 10
+
+// Keep zoom local to this browser and loan. The API still stores the original CFI.
+function savedZoomKey(loanId) {
+   return 'shelf-and-sound.reader.zoom.' + loanId
+}
+
+function readSavedZoom(loanId) {
+   try {
+      const value = Number(localStorage.getItem(savedZoomKey(loanId)))
+      if (value >= 100 && value <= 300 && value % 25 === 0) return value
+   } catch {
+      // Browser storage can be disabled.
+   }
+   return 100
+}
+
+function storeSavedZoom(loanId, value) {
+   try {
+      localStorage.setItem(savedZoomKey(loanId), String(value))
+      return true
+   } catch {
+      return false
+   }
+}
 
 function getPreferredFontSize() {
    try {
@@ -50,11 +75,91 @@ async function getPackageUrl(baseUrl, signal) {
    return url.href
 }
 
+// Anchor the first fully visible text line in the scrolling EPUB.
+function visibleBookmark(rendition) {
+   try {
+      const viewport = rendition.manager.container.getBoundingClientRect()
+      for (const contents of rendition.getContents()) {
+         const doc = contents.document
+         const frame = doc.defaultView.frameElement.getBoundingClientRect()
+         if (frame.bottom <= viewport.top || frame.top >= viewport.bottom) continue
+
+         const top = viewport.top - frame.top - 1
+         const bottom = viewport.bottom - frame.top
+         const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+         const range = doc.createRange()
+         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (!node.data.trim()) continue
+            range.selectNodeContents(node)
+            const box = range.getBoundingClientRect()
+            if (!box.width || box.bottom <= top || box.top >= bottom) continue
+
+            // Find the first character on or below the top edge.
+            let low = 0
+            let high = node.length
+            while (low < high) {
+               const mid = Math.floor((low + high) / 2)
+               range.setStart(node, mid)
+               range.setEnd(node, mid + 1)
+               if (range.getBoundingClientRect().top < top) low = mid + 1
+               else high = mid
+            }
+            while (low < node.length && /\s/.test(node.data[low])) low++
+            if (low >= node.length) continue
+            range.setStart(node, low)
+            range.setEnd(node, low + 1)
+            const rect = range.getBoundingClientRect()
+            if (!rect.height || rect.bottom > bottom) continue
+            range.collapse(true)
+            return contents.cfiFromRange(range)
+         }
+      }
+   } catch {
+      // Use the standard EPUB location if frame access is unavailable.
+   }
+   return null
+}
+
+// After the reader controls settle, align the saved character in the
+// outer scroller. The EPUB document itself remains untouched.
+async function alignBookmark(rendition, location, signal) {
+   const container = rendition.manager?.container
+   if (!container) return
+   let interrupted = false
+   const stop = () => { interrupted = true }
+   const events = ['wheel', 'touchstart', 'pointerdown', 'keydown']
+   for (const event of events) window.addEventListener(event, stop, true)
+   try {
+      for (const delay of [0, 100, 250, 450]) {
+         if (delay) await new Promise(resolve => setTimeout(resolve, delay))
+         await new Promise(resolve => requestAnimationFrame(resolve))
+         if (signal.aborted || interrupted || !container.isConnected) break
+         const range = rendition.getRange(location)
+         if (!range) continue
+         const doc = range.startContainer.ownerDocument
+         const frame = doc.defaultView.frameElement
+         const rect = range.getClientRects()[0]
+         if (!frame || !rect?.height) continue
+         const offset = frame.getBoundingClientRect().top + rect.top
+            - container.getBoundingClientRect().top - container.clientTop
+         if (Math.abs(offset) > 1) container.scrollTop += offset
+      }
+   } catch {
+      // Keep epub.js's display position for targets without a text range.
+   } finally {
+      for (const event of events) window.removeEventListener(event, stop, true)
+   }
+}
+
 export default function EpubReader({ loan, onBack }) {
    const dialogRef = useRef(null)
    const viewerRef = useRef(null)
-   const renditionRef = useRef(null)
-   const currentLocationRef = useRef(null)
+   const readerRef = useRef(null)
+   const factory = useContext(ReaderContext)
+   const [fixed, setFixed] = useState(false)
+   const [position, setPosition] = useState(null)
+   const [zoom, setZoom] = useState(100)
+   const [moving, setMoving] = useState(false)
    const sessionRef = useRef(null)
 
    const [fontSize, setFontSize] = useState(getPreferredFontSize)
@@ -81,10 +186,13 @@ export default function EpubReader({ loan, onBack }) {
       const controller = new AbortController()
       const { signal } = controller
       const host = viewerRef.current
-      let book
+      let book, reader
 
       sessionRef.current = controller
-      currentLocationRef.current = null
+      setFixed(false)
+      setPosition(null)
+      setZoom(100)
+      setMoving(false)
       setPhase('loading')
       setHasLocation(false)
       setSavedLocation(null)
@@ -130,40 +238,25 @@ export default function EpubReader({ loan, onBack }) {
                }
                const bytes = await response.arrayBuffer()
                if (signal.aborted) return
-               book = ePub()
+               book = factory.createBook()
                await book.open(bytes, 'binary')
             } else {
                const packageUrl = await getPackageUrl(baseUrl, signal)
                if (signal.aborted) return
-               book = ePub()
+               book = factory.createBook()
                await book.open(packageUrl, 'opf')
             }
             if (signal.aborted) return
 
-            const rendition = book.renderTo(host, {
-               width: '100%',
-               height: '100%',
-               manager: 'continuous',
-               flow: 'scrolled',
-               spread: 'none',
-               allowScriptedContent: false,
+            reader = factory.createReader({
+               book, host, signal, visibleBookmark, alignBookmark, size: fontSizeRef.current,
+               onLocation(location) {
+                  setHasLocation(location.ready)
+                  if (reader?.fixed) setPosition(location)
+               },
             })
-
-            renditionRef.current = rendition
-            rendition.themes.fontSize(`${fontSizeRef.current}%`)
-
-            // A CFI identifies a passage even when the text size changes.
-            // Scrolling updates the local position. Only the Save button
-            // writes that position to the member's bookmark.
-            rendition.on('relocated', location => {
-               if (signal.aborted) return
-
-               const cfi = location?.start?.cfi
-               if (cfi) {
-                  currentLocationRef.current = cfi
-                  setHasLocation(true)
-               }
-            })
+            readerRef.current = reader
+            setFixed(reader.fixed)
 
             if (bookmark) {
                setSavedLocation(bookmark)
@@ -171,7 +264,7 @@ export default function EpubReader({ loan, onBack }) {
                return
             }
 
-            await rendition.display()
+            await reader.display()
             if (!signal.aborted) setPhase('reading')
          } catch (openError) {
             if (signal.aborted) return
@@ -181,33 +274,29 @@ export default function EpubReader({ loan, onBack }) {
          }
       }
 
-      openBook()
+      // Skip a setup that React has already cleaned up.
+      queueMicrotask(() => { if (!signal.aborted) openBook() })
 
       return () => {
          controller.abort()
-         renditionRef.current = null
-         currentLocationRef.current = null
+         readerRef.current = null
          sessionRef.current = null
-         book?.destroy()
+         if (reader) reader.close()
+         else book?.destroy()
       }
-   }, [baseUrl, useFullFile])
+   }, [baseUrl, useFullFile, factory])
 
    async function startReading(location) {
       const session = sessionRef.current
-      const rendition = renditionRef.current
-      if (!session || !rendition) return
-
+      const reader = readerRef.current
+      if (!session || !reader) return
       setPhase('opening')
       setError('')
-
       try {
-         if (location) {
-            await rendition.display(location)
-         } else {
-            await rendition.display()
-         }
-
-         if (!session.signal.aborted) setPhase('reading')
+         await reader.display(location)
+         if (session.signal.aborted) return
+         if (reader.fixed) changeZoom(location ? readSavedZoom(loan.loanId) : 100)
+         setPhase('reading')
       } catch {
          if (session.signal.aborted) return
 
@@ -218,13 +307,33 @@ export default function EpubReader({ loan, onBack }) {
       }
    }
 
-   function changeFontSize(amount) {
-      const next = Math.max(
-         minimumFontSize,
-         Math.min(maximumFontSize, fontSizeRef.current + amount)
-      )
+   async function move(direction) {
+      const session = sessionRef.current
+      if (!session || moving) return
+      setMoving(true)
+      setError('')
+      try {
+         await readerRef.current.move(direction)
+      } catch {
+         if (!session.signal.aborted) setError('Could not turn the page. Try again.')
+      } finally {
+         if (!session.signal.aborted) setMoving(false)
+      }
+   }
 
-      renditionRef.current?.themes.fontSize(`${next}%`)
+   function changeZoom(value) {
+      readerRef.current.setSize(value)
+      setZoom(value)
+   }
+
+   function changeFontSize(direction) {
+      // Move to the next multiple of ten, including from old 95% or 105% settings.
+      const current = fontSizeRef.current / fontSizeStep
+      const next = direction === 0 ? 100 : direction > 0
+         ? Math.min(maximumFontSize, (Math.floor(current) + 1) * fontSizeStep)
+         : Math.max(minimumFontSize, (Math.ceil(current) - 1) * fontSizeStep)
+
+      readerRef.current?.setSize(next)
       fontSizeRef.current = next
       setFontSize(next)
 
@@ -237,7 +346,7 @@ export default function EpubReader({ loan, onBack }) {
 
    async function saveMyPlace() {
       const session = sessionRef.current
-      const location = currentLocationRef.current
+      const location = readerRef.current?.bookmark()
       if (!session || !location || saving) return
 
       setSaving(true)
@@ -260,9 +369,12 @@ export default function EpubReader({ loan, onBack }) {
             ))
          }
 
+         const zoomSaved = !fixed || storeSavedZoom(loan.loanId, zoom)
          if (!session.signal.aborted) {
             setSavedLocation(location)
-            setNotice('Place saved.')
+            setNotice(!zoomSaved
+               ? 'Place saved. This browser could not save the zoom level.'
+               : fixed ? `Place saved at ${zoom}% zoom on this device.` : 'Place saved.')
          }
       } catch (saveError) {
          if (!session.signal.aborted) {
@@ -275,6 +387,7 @@ export default function EpubReader({ loan, onBack }) {
 
    return (
       <dialog
+         className="ss-reader"
          ref={dialogRef}
          aria-labelledby="publication-title"
          onCancel={event => {
@@ -283,13 +396,13 @@ export default function EpubReader({ loan, onBack }) {
          }}
          style={{
             position: 'fixed',
+            overflow: 'hidden',
             inset: 0,
             margin: 0,
             padding: 0,
             border: 0,
             width: '100%',
             maxWidth: 'none',
-            height: '100%',
             maxHeight: 'none',
             backgroundColor: '#faf9f5',
             color: '#24211e',
@@ -297,7 +410,7 @@ export default function EpubReader({ loan, onBack }) {
          }}
       >
          <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-            <header className="d-flex align-items-center gap-2 flex-wrap px-3 py-2 border-bottom">
+            <header className="ss-toolbar border-bottom">
                <button
                   type="button"
                   className="btn btn-outline-secondary"
@@ -306,44 +419,74 @@ export default function EpubReader({ loan, onBack }) {
                   Back to My Loans
                </button>
 
-               <h2 id="publication-title" className="h6 m-0 me-auto">
+               <h2 title={loan.title} id="publication-title" className="h6 m-0 me-auto text-truncate" style={{ maxWidth: '100%', minWidth: 0 }}>
                   {loan.title}
                </h2>
 
                {phase === 'reading' && (
                   <>
-                     <div
-                        className="btn-group"
-                        role="group"
-                        aria-label="Reading text size"
-                     >
-                        <button
-                           type="button"
-                           className="btn btn-outline-secondary"
-                           aria-label="Decrease text size"
-                           disabled={fontSize <= minimumFontSize}
-                           onClick={() => changeFontSize(-fontSizeStep)}
-                        >
-                           A−
-                        </button>
+                     {fixed ? (
+                        <div className="ss-controls">
+                           <div className="ss-group" role="group" aria-label="Page navigation">
+                           <button type="button" className="btn btn-outline-primary"
+                              disabled={moving || position?.first} onClick={() => move(-1)}>Previous</button>
+                           <span role="status">{position && (
+                              `${position.start}${position.end > position.start ? '–' + position.end : ''} / ${position.total}`
+                           )}</span>
+                           <button type="button" className="btn btn-outline-primary"
+                              disabled={moving || position?.last} onClick={() => move(1)}>Next</button>
+                           </div>
+                           <div className="ss-group" role="group" aria-label="Page zoom">
+                           <button type="button" className="btn btn-outline-secondary" aria-label="Zoom out"
+                              disabled={zoom <= 100} onClick={() => changeZoom(zoom - 25)}>−</button>
+                           <button type="button" className="btn btn-outline-secondary" aria-label="Reset zoom"
+                              onClick={() => changeZoom(100)}>{zoom}%</button>
+                           <button type="button" className="btn btn-outline-secondary" aria-label="Zoom in"
+                              disabled={zoom >= 300} onClick={() => changeZoom(zoom + 25)}>+</button>
+                           </div>
+                        </div>
+                     ) : (
+                        <div className="ss-controls">
+                           <div
+                              className="btn-group"
+                              role="group"
+                              aria-label="Reading text size"
+                           >
+                              <button
+                                 type="button"
+                                 className="btn btn-outline-secondary"
+                                 aria-label="Decrease text size"
+                                 disabled={fontSize <= minimumFontSize}
+                                 onClick={() => changeFontSize(-1)}
+                              >
+                                 A−
+                              </button>
 
-                        <button
-                           type="button"
-                           className="btn btn-outline-secondary"
-                           aria-label="Increase text size"
-                           disabled={fontSize >= maximumFontSize}
-                           onClick={() => changeFontSize(fontSizeStep)}
-                        >
-                           A+
-                        </button>
-                     </div>
+                              <button
+                                 type="button"
+                                 className="btn btn-outline-secondary"
+                                 aria-label="Increase text size"
+                                 disabled={fontSize >= maximumFontSize}
+                                 onClick={() => changeFontSize(1)}
+                              >
+                                 A+
+                              </button>
+                           </div>
 
-                     <span aria-label="Current text size">{fontSize}%</span>
+                           <button type="button" className="btn btn-outline-secondary"
+                              title="Reset text size to 100%"
+                              aria-label={`Text size ${fontSize}%. Reset to 100%`}
+                              onClick={() => changeFontSize(0)}>
+                              {fontSize}%
+                           </button>
+
+                        </div>
+                     )}
 
                      <button
                         type="button"
-                        className="btn btn-primary"
-                        disabled={!hasLocation || saving}
+                        className="btn btn-primary ss-save"
+                        disabled={!hasLocation || saving || moving}
                         onClick={saveMyPlace}
                      >
                         {saving ? 'Saving…' : 'Save my place'}
@@ -399,17 +542,16 @@ export default function EpubReader({ loan, onBack }) {
                </section>
             )}
 
-            <div
-               ref={viewerRef}
-               style={{
-                  flex: '1 1 0',
-                  minHeight: 0,
-                  width: '100%',
-                  maxWidth: '64rem',
-                  margin: '0 auto',
-                  backgroundColor: 'white',
-               }}
-            />
+            <div className="ss-viewport" style={{
+               flex: '1 1 0', minHeight: 0, minWidth: 0, width: '100%',
+               overflow: fixed && zoom > 100 ? 'auto' : 'hidden',
+               position: 'relative',
+            }}>
+               <div ref={viewerRef} style={{
+                  width: '100%', height: '100%', maxWidth: fixed ? 'none' : '64rem',
+                  margin: '0 auto', backgroundColor: 'white', transformOrigin: 'top left',
+               }} />
+            </div>
          </div>
       </dialog>
    )

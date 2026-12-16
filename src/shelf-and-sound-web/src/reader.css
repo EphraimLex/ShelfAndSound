@@ -1,0 +1,58 @@
+/* Only the reader shell changes. Publisher styles stay inside the EPUB. */
+dialog.ss-reader {
+  height: 100%;
+  height: 100dvh;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+}
+html:has(dialog.ss-reader[open]), body:has(dialog.ss-reader[open]) {
+  overflow: hidden;
+}
+.ss-reader .ss-toolbar {
+  flex: 0 0 auto;
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: .5rem;
+  padding: .5rem .75rem;
+  padding-top: max(.5rem, env(safe-area-inset-top));
+  padding-left: max(.75rem, env(safe-area-inset-left));
+  padding-right: max(.75rem, env(safe-area-inset-right));
+}
+.ss-toolbar #publication-title { color: #163d39; font-size: 1.1rem; }
+.ss-reader .btn { min-width: 44px; min-height: 44px; }
+.ss-toolbar .btn { white-space: nowrap; padding-inline: .65rem; }
+.ss-controls, .ss-group {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  justify-content: center;
+}
+.ss-controls { flex-wrap: wrap; }
+.ss-group [role="status"] {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  min-width: 5.5rem;
+}
+.ss-reader .ss-viewport {
+  overscroll-behavior: contain;
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (max-width: 72rem) {
+  .ss-reader .ss-toolbar { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .ss-toolbar .ss-save { grid-column: 3; grid-row: 1; }
+  .ss-toolbar .ss-controls { grid-column: 1 / -1; grid-row: 2; column-gap: 1.5rem; }
+}
+@media (max-width: 36rem) {
+  .ss-reader .ss-toolbar { padding-inline: .375rem; gap: .375rem; }
+  .ss-toolbar .btn { font-size: .875rem; padding-inline: .4rem; }
+  .ss-toolbar #publication-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .ss-toolbar .ss-group { gap: .3rem; }
+}

@@ -16,6 +16,11 @@ public class Book
    // Optional edition label entered by the librarian, for example "Second edition".
    public string? Edition { get; set; }
 
+   [System.ComponentModel.DataAnnotations.MaxLength(256)]
+   public string? Publisher { get; set; }
+
+   public int? PublicationYear { get; set; }
+
    // Used for alphabetical browsing. For "M. A. Lind", enter "Lind".
    public string? AuthorSortName { get; set; }
 

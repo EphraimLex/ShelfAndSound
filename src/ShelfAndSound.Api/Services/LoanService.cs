@@ -408,9 +408,9 @@ public class LoanService : ILoanService
    }
 
    public async Task<ActiveLoanResponse> ExtendAsync(
-      Guid loanId,
-      string memberId,
-      CancellationToken cancellationToken)
+   Guid loanId,
+   string memberId,
+   CancellationToken cancellationToken)
    {
       var now = clock.GetUtcNow();
 
@@ -423,14 +423,15 @@ public class LoanService : ILoanService
          .ExecuteUpdateAsync(
             setters => setters
                .SetProperty(loan => loan.ExtendedAt, now)
-               .SetProperty(loan => loan.DueAt, now)
-               .SetProperty(loan => loan.DueAt, loan => loan.DueAt.AddDays(30)),
+               .SetProperty(loan => loan.DueAt,
+                  loan => loan.DueAt.AddDays(30)),
             cancellationToken);
 
       if (updatedRows == 1)
       {
          return await dbContext.Loans
-            .Where(loan => loan.Id == loanId && loan.MemberId == memberId)
+            .Where(loan => loan.Id == loanId
+               && loan.MemberId == memberId)
             .Select(loan => new ActiveLoanResponse(
                loan.Id,
                loan.BookId,
@@ -442,13 +443,19 @@ public class LoanService : ILoanService
       }
 
       var existingLoan = await dbContext.Loans
-         .Where(loan => loan.Id == loanId && loan.MemberId == memberId)
-         .Select(loan => new { loan.ReturnedAt, loan.DueAt })
+         .Where(loan => loan.Id == loanId
+            && loan.MemberId == memberId)
+         .Select(loan => new
+         {
+            loan.ReturnedAt,
+            loan.DueAt
+         })
          .SingleOrDefaultAsync(cancellationToken);
 
       if (existingLoan is null)
       {
-         throw new KeyNotFoundException("We couldn’t find this loan in your account.");
+         throw new KeyNotFoundException(
+            "We couldn’t find this loan in your account.");
       }
 
       if (existingLoan.ReturnedAt is not null)

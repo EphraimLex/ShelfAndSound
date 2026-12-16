@@ -239,6 +239,13 @@ namespace ShelfAndSound.Api.Migrations
                     b.Property<string>("Edition")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("PublicationYear")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Publisher")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
                     b.Property<string>("SeedKey")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");

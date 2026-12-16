@@ -104,20 +104,31 @@ public class SqlBookResourceStorage : IBookResourceStorage
    // Retrieve an individual book resource
    // ---------------------------------------------------------
 
-   public async Task<BookResource?> GetResourceAsync(
+   // ---------------------------------------------------------
+   // Retrieve an individual book resource
+   // ---------------------------------------------------------
+
+   public Task<BookResource?> GetResourceAsync(
       Guid bookId,
       string resourcePath,
       CancellationToken cancellationToken)
    {
       ArgumentException.ThrowIfNullOrWhiteSpace(resourcePath);
 
-      return await dbContext.BookResources
+      cancellationToken.ThrowIfCancellationRequested();
+
+      // Use synchronous SQL execution to investigate performance
+      // when retrieving large binary EPUB resources.
+      var resource = dbContext.BookResources
          .AsNoTracking()
-         .SingleOrDefaultAsync(
-            resource =>
-               resource.BookId == bookId &&
-               resource.ResourcePath == resourcePath,
-            cancellationToken);
+         .SingleOrDefault(resource =>
+            resource.BookId == bookId &&
+            resource.ResourcePath == resourcePath);
+
+      cancellationToken.ThrowIfCancellationRequested();
+
+      // Preserve the existing asynchronous interface contract.
+      return Task.FromResult(resource);
    }
 
    // ---------------------------------------------------------
