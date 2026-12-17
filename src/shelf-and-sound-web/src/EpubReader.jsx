@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import './reader.css'
-import { ReaderContext } from './ReaderProvider.jsx'
+import { ReaderContext } from './ReaderContext.js'
 
 const fontSizeKey = 'shelf-and-sound.reader.font-size'
 const minimumFontSize = 75
@@ -180,6 +180,22 @@ async function alignBookmark(rendition, location, signal) {
 }
 
 export default function EpubReader({ loan, onBack }) {
+   const [fullFileLoanId, setFullFileLoanId] = useState(null)
+   const useFullFile = fullFileLoanId === loan.loanId
+
+   // A new loan or source gets a fresh reader, including its own loading state.
+   return (
+      <ReaderSession
+         key={loan.loanId + (useFullFile ? '-file' : '-resources')}
+         loan={loan}
+         onBack={onBack}
+         useFullFile={useFullFile}
+         onOpenFile={() => setFullFileLoanId(loan.loanId)}
+      />
+   )
+}
+
+function ReaderSession({ loan, onBack, useFullFile, onOpenFile }) {
    const dialogRef = useRef(null)
    const viewerRef = useRef(null)
    const readerRef = useRef(null)
@@ -193,7 +209,6 @@ export default function EpubReader({ loan, onBack }) {
    const [fontSize, setFontSize] = useState(getPreferredFontSize)
    const fontSizeRef = useRef(fontSize)
 
-   const [useFullFile, setUseFullFile] = useState(false)
    const [phase, setPhase] = useState('loading')
    const [savedLocation, setSavedLocation] = useState(null)
    const [hasLocation, setHasLocation] = useState(false)
@@ -217,16 +232,6 @@ export default function EpubReader({ loan, onBack }) {
       let book, reader
 
       sessionRef.current = controller
-      setFixed(false)
-      setPosition(null)
-      setZoom(100)
-      setMoving(false)
-      setPhase('loading')
-      setHasLocation(false)
-      setSavedLocation(null)
-      setNotice('')
-      setError('')
-      setSaving(false)
 
       async function openBook() {
          try {
@@ -558,7 +563,7 @@ export default function EpubReader({ loan, onBack }) {
             {error && !useFullFile && (phase === 'error' || phase === 'choose') && (
                <div className="mx-3 mb-3">
                   <button type="button" className="btn btn-outline-secondary"
-                     onClick={() => setUseFullFile(true)}>
+                     onClick={onOpenFile}>
                      Open full EPUB instead
                   </button>
                </div>

@@ -376,7 +376,6 @@ function LibrarianLoanList() {
    const loading = loans === null && !error
 
    function refreshLoans() {
-      setConfirmReturnId(null)
       setLoans(null)
       setError('')
       setRefresh(value => value + 1)
