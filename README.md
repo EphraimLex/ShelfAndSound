@@ -110,7 +110,18 @@ React loads the reader through `lazy` and `Suspense` when a member selects **Rea
 
 SQL Server stores catalogue metadata in `Books`, the original EPUB in `BookEpubs` and individual files in `BookResources`. Registration validates the reading order and saves the book, EPUB and resources in one transaction. `Loans`, `ExpiryNotices` and `ReadingBookmarks` hold member activity. ASP.NET Core Identity manages users and roles in seven tables.
 
-[View the domain model and reading workflow](docs/CurrentArchitecture.md)
+### Database design
+
+The database has six library tables, seven ASP.NET Core Identity tables and one EF Core migration tracking table. A loan records one borrowing period. A bookmark belongs to a member and a book, so the member can resume the same edition after borrowing it again.
+
+- [Domain model, UML symbols and reading workflow](docs/CurrentArchitecture.md)
+- [SQL Server diagrams, keys and relationships](docs/DatabaseDesign.md)
+
+### Authentication, authorization and roles
+
+ASP.NET Core Identity authenticates the user and issues a sign-in cookie. The API checks roles for protected operations. Visitors can search without signing in. Members can manage their own loans. Librarians can manage the collection and view active loans. To read a book, the signed-in member must own an active loan for that book.
+
+[Follow a sign-in, compare permissions and test access decisions](docs/AccessControl.md)
 
 ### Reading controls
 
