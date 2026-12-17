@@ -1,6 +1,6 @@
 # How Shelf & Sound stores and reads an EPUB
 
-[Installation](../README.md) · [Database diagrams](DatabaseDesign.md) · [Authentication and roles](AccessControl.md)
+[Database diagrams](DatabaseDesign.md) · [Authentication and roles](AccessControl.md)
 
 ## Registration
 
@@ -12,16 +12,7 @@ The transaction commits the catalogue record, original EPUB and extracted resour
 
 The diagram shows the main C# entities and their relationships. The Identity framework manages accounts and roles.
 
-```mermaid
-classDiagram
-    Book "1" *-- "0..1" BookEpub
-    Book "1" *-- "0..*" BookResource
-    Book "1" -- "0..*" Loan
-    IdentityUser "1" -- "0..*" Loan
-    Loan "1" -- "0..1" ExpiryNotice
-    Book "1" -- "0..*" ReadingBookmark
-    IdentityUser "1" -- "0..*" ReadingBookmark
-```
+![Domain classes and their multiplicities](diagrams/domain.png)
 
 ### How to read the domain diagram
 

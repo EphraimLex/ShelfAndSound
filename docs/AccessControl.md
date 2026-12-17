@@ -1,6 +1,6 @@
 # Authentication, authorization and roles
 
-[Installation and account setup](../README.md) · [Database diagrams](DatabaseDesign.md) · [Reading workflow](CurrentArchitecture.md)
+[Database diagrams](DatabaseDesign.md) · [Reading workflow](CurrentArchitecture.md)
 
 **Authentication** answers “Who is making this request?” ASP.NET Core Identity verifies the credentials and establishes the signed-in identity. **Authorization** answers “May this user perform this operation?” The API checks roles and, for personal reading requests, ownership and loan status.
 
@@ -21,28 +21,12 @@ A visitor is an anonymous user. Only **Member** and **Librarian** are stored rol
 
 1. At startup, `IdentityRoleSetup` creates the Member and Librarian roles if missing.
 2. **Become a member** sends a registration request to `POST /api/auth/register`. Identity requires a unique email and stores a password hash. `MemberUserStore` links the new account to Member in the same database transaction. The registration form cannot grant librarian privileges.
-3. In Development, the API reads `DevelopmentAccounts:LibrarianUserId`. If configured, it finds that registered user and adds Librarian as a second role. See [installation step 4](../README.md#4-create-a-development-librarian).
+3. In Development, the API reads `DevelopmentAccounts:LibrarianUserId`. If configured, it finds that registered user and adds Librarian as a second role.
 4. Sign out and sign in again after a role change so the new sign-in cookie includes the updated roles.
 
 ## How sign-in works
 
-```mermaid
-sequenceDiagram
-    participant B as Browser
-    participant A as ASP.NET Core Identity
-    participant D as SQL Server
-    B->>A: POST /api/auth/login?useCookies=true
-    A->>D: Look up account and sign-in data
-    D-->>A: Account record
-    A->>A: Verify password
-    alt Successful sign-in
-        A-->>B: Set sign-in cookie
-        B->>A: GET /api/auth/manage/info with cookie
-        A-->>B: Account information
-    else Invalid credentials
-        A-->>B: Sign-in denied
-    end
-```
+![Cookie sign-in sequence](diagrams/signin.png)
 
 The browser sends the cookie with subsequent same-origin requests. On page load, React checks `/api/auth/manage/info` to restore the account view. It checks `/api/librarian/access` to decide whether to display management tools. The API independently enforces permissions on each protected endpoint. Signing out calls `POST /api/auth/logout`, which uses `SignInManager.SignOutAsync()`.
 
@@ -50,18 +34,7 @@ The browser sends the cookie with subsequent same-origin requests. On page load,
 
 In `Program.cs`, authentication runs before authorization. The reader controller requires `[Authorize(Roles = "Member")]`. It obtains the member ID from the authenticated user’s `ClaimTypes.NameIdentifier` claim. A claim is a statement about a user, such as the account ID. The browser supplies the loan ID in the route.
 
-```mermaid
-flowchart TD
-    A["Request a book resource"] --> B{"Signed in?"}
-    B -->|No| C["401 · Sign in required"]
-    B -->|Yes| D{"Member role?"}
-    D -->|No| E["403 · Role required"]
-    D -->|Yes| F{"Loan belongs to this user?"}
-    F -->|No| G["404 · Loan unavailable"]
-    F -->|Yes| H{"Unreturned and before due time?"}
-    H -->|No| I["403 · Loan inactive"]
-    H -->|Yes| J["Fetch the requested resource for the loan’s book"]
-```
+![Reading access decisions](diagrams/access.png)
 
 The diagram shows the access decision. The service first queries for a matching active loan and checks ownership separately if that query finds none. Even after authorization succeeds, a missing resource can return 404.
 

@@ -1,6 +1,6 @@
 # SQL Server database design
 
-[Installation](../README.md) · [Domain model](CurrentArchitecture.md) · [Authentication and roles](AccessControl.md)
+[Domain model](CurrentArchitecture.md) · [Authentication and roles](AccessControl.md)
 
 Shelf & Sound uses a relational SQL Server database. The API maps C# entities to tables with Entity Framework Core. `ShelfAndSoundDbContext` inherits from `IdentityDbContext<IdentityUser>`, so the library and Identity share the same user IDs. EF Core applies migrations to create the schema.
 
@@ -16,35 +16,34 @@ Shelf & Sound uses a relational SQL Server database. The API maps C# entities to
 
 Each box represents a SQL table. The diagrams show keys and selected columns. **PK** means primary key, which identifies a row. **FK** means foreign key, which references another table. **PK, FK** means the column performs both functions. Multiple PK labels in one box form a single composite key.
 
-Read the symbols at the far end of each line. Two bars mean exactly one. A circle and a bar mean zero or one. A circle and a three-pronged fork, called a crow’s foot, mean zero or many. The circle expresses optional participation. In these diagrams a solid line indicates that the parent key forms part of the child’s primary key. A dashed line indicates a separate reference. These are database conventions. The filled diamond in the [UML model](CurrentArchitecture.md) describes ownership.
+### What the symbols mean
+
+Read each relationship in both directions. Start with one row in the first table and look at the symbols touching the **other** table. Rotate the key below mentally when a line runs vertically.
+
+![Crow’s foot key showing exactly one, zero or one, zero or many and one or many](diagrams/key.png)
+
+| Mark | Meaning |
+|---|---|
+| Open circle | Zero is allowed. The relationship is optional at this end. |
+| Single bar | One. Its position indicates a minimum or a maximum. |
+| Three branches, called a crow’s foot | The maximum is many. |
+| Two bars | Exactly one. Every token row belongs to one user. |
+| Circle and bar | Zero or one. A loan may have one expiry notice or none. |
+| Circle and crow’s foot | Zero or many. A user may have no token rows or several. |
+| Bar and crow’s foot | One or more. Included for comparison. |
+
+### Why some lines are dashed
+
+| Line | Meaning | Example |
+|---|---|---|
+| Solid | Identifying relationship. The parent’s key forms part of the child’s primary key. | `AspNetUserTokens.UserId` is part of the key together with `LoginProvider` and `Name`. |
+| Dashed | Non-identifying relationship. The child has an independent primary key. | `AspNetUserClaims` has its own `Id`. Its `UserId` still refers to a required user. |
+
+**Does a dashed line mean optional?** No. The circle indicates whether zero is allowed. The line style tells you how the row is identified. Words such as *has*, *owns* and *assigned in* describe the connection. The [domain model](CurrentArchitecture.md) uses UML diamonds to show ownership.
 
 ## 1. Catalogue and EPUB storage
 
-```mermaid
-erDiagram
-    Books ||--o| BookEpubs : stores
-    Books ||--o{ BookResources : contains
-    Books {
-        uniqueidentifier Id PK
-        nvarchar Title
-        nvarchar Author
-        nvarchar AuthorSortName
-        nvarchar Edition
-        nvarchar Publisher
-        int PublicationYear
-        datetimeoffset ArchivedAt
-    }
-    BookEpubs {
-        uniqueidentifier BookId PK, FK
-        varbinary EpubData
-    }
-    BookResources {
-        uniqueidentifier BookId PK, FK
-        nvarchar ResourcePath PK
-        nvarchar ContentType
-        varbinary Content
-    }
-```
+![Catalogue editions, original files and extracted resources](diagrams/catalogue.png)
 
 **Why three tables?** A catalogue search needs the title and author. It can read those fields without loading a large binary file. The browser can then request just the images, stylesheets or XHTML documents it needs. Keeping the original EPUB also supports **Open full EPUB instead**. The trade-off is additional storage for the extracted resources.
 
@@ -55,39 +54,7 @@ erDiagram
 
 ## 2. Lending and reading
 
-```mermaid
-erDiagram
-    AspNetUsers ||..o{ Loans : borrows
-    Books ||..o{ Loans : appears_in
-    Loans ||--o| ExpiryNotices : generates
-    AspNetUsers ||--o{ ReadingBookmarks : saves
-    Books ||--o{ ReadingBookmarks : identifies
-    AspNetUsers {
-        nvarchar Id PK
-    }
-    Books {
-        uniqueidentifier Id PK
-    }
-    Loans {
-        uniqueidentifier Id PK
-        uniqueidentifier BookId FK
-        nvarchar MemberId FK
-        datetimeoffset BorrowedAt
-        datetimeoffset DueAt
-        datetimeoffset ReturnedAt
-        datetimeoffset ExtendedAt
-    }
-    ExpiryNotices {
-        uniqueidentifier LoanId PK, FK
-        datetimeoffset ExpiredAt
-        datetimeoffset EligibleAgainAt
-    }
-    ReadingBookmarks {
-        nvarchar MemberId PK, FK
-        uniqueidentifier BookId PK, FK
-        nvarchar Location
-    }
-```
+![Member loans, notices and saved places](diagrams/loans.png)
 
 **Why does a loan have its own ID?** A member may borrow the same book several times. Each borrowing period needs its own dates and return status. A unique constraint on the member and book together would prevent legitimate repeat loans. The loan service checks for an existing active loan when borrowing. Separate indexes on `Loans.MemberId` and `Loans.BookId` support lookups.
 
@@ -97,46 +64,9 @@ erDiagram
 
 ## 3. Identity and role membership
 
-```mermaid
-erDiagram
-    AspNetUsers ||--o{ AspNetUserRoles : has
-    AspNetRoles ||--o{ AspNetUserRoles : assigned_in
-    AspNetUsers ||..o{ AspNetUserClaims : has
-    AspNetRoles ||..o{ AspNetRoleClaims : has
-    AspNetUsers ||..o{ AspNetUserLogins : links
-    AspNetUsers ||--o{ AspNetUserTokens : owns
-    AspNetUsers {
-        nvarchar Id PK
-        nvarchar Email
-        nvarchar PasswordHash
-    }
-    AspNetRoles {
-        nvarchar Id PK
-        nvarchar Name
-    }
-    AspNetUserRoles {
-        nvarchar UserId PK, FK
-        nvarchar RoleId PK, FK
-    }
-    AspNetUserClaims {
-        int Id PK
-        nvarchar UserId FK
-    }
-    AspNetRoleClaims {
-        int Id PK
-        nvarchar RoleId FK
-    }
-    AspNetUserLogins {
-        nvarchar LoginProvider PK
-        nvarchar ProviderKey PK
-        nvarchar UserId FK
-    }
-    AspNetUserTokens {
-        nvarchar UserId PK, FK
-        nvarchar LoginProvider PK
-        nvarchar Name PK
-    }
-```
+![Identity accounts, roles, claims, logins and tokens](diagrams/identity.png)
+
+**Follow the line labelled “owns”.** Start at `AspNetUsers`. The circle and fork beside `AspNetUserTokens` mean one user can have zero or many tokens. Reverse direction. The two bars beside `AspNetUsers` mean each token belongs to exactly one user. The solid line tells you that the user ID helps identify the token.
 
 `AspNetUserRoles` implements a many-to-many relationship. One account can hold several roles, and each role can belong to many accounts. An account with both roles has two membership rows. The composite key prevents duplicate assignments. Identity supplies the claims, logins and tokens tables as part of its schema. Their presence alone does not enable external sign-in.
 
