@@ -17,6 +17,9 @@ public class SaveBookRequest : IValidatableObject
    // A label such as "Second edition", when supplied by the librarian.
    public string? Edition { get; set; }
 
+   [MaxLength(256)]
+   public string? Publisher { get; set; }
+
    // These names match the React form fields "file" and "sourceUrl".
    public IFormFile? File { get; set; }
    public string? SourceUrl { get; set; }

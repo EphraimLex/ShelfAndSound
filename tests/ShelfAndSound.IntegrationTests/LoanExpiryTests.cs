@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Identity;
+﻿using System.Text;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using ShelfAndSound.Api.Data;
 using ShelfAndSound.Api.Models;
@@ -32,6 +33,7 @@ public class LoanExpiryTests
 
          var clock = new TestClock(borrowedAt);
          var service = new LoanService(db, clock);
+         var reader = new BookReaderService(service, new SqlBookResourceStorage(db));
 
          // The service needs a member row for the loan's foreign key.
          var member = new IdentityUser { UserName = "expiry-test-reader" };
@@ -44,13 +46,19 @@ public class LoanExpiryTests
 
          db.Users.Add(member);
          db.Books.Add(book);
-         db.Chapters.Add(new Chapter
+
+         // A single XHTML resource is enough to test the reader's access checks.
+         const string resourcePath = "EPUB/text/chapter-1.xhtml";
+         const string contentType = "application/xhtml+xml";
+         var expectedContent = Encoding.UTF8.GetBytes(
+            """<html xmlns="http://www.w3.org/1999/xhtml"><head><title>The Last Ferry</title></head><body><p>Mira reached the harbour.</p></body></html>""");
+
+         db.BookResources.Add(new BookResource
          {
-            Id = Guid.NewGuid(),
             BookId = book.Id,
-            ChapterNumber = 1,
-            Title = "The Last Ferry",
-            Text = "Mira reached the harbour."
+            ResourcePath = resourcePath,
+            ContentType = contentType,
+            Content = expectedContent
          });
 
          await db.SaveChangesAsync(token);
@@ -78,10 +86,14 @@ public class LoanExpiryTests
 
          // One tick before the renewed deadline, the member can still read.
          clock.SetUtcNow(dueAt.AddTicks(-1));
-         var chapter = await service.GetChapterAsync(loan.Id, 1, member.Id, token);
+         var resource = await reader.GetResourceAsync(
+            loan.Id, member.Id, resourcePath, token);
 
-         Assert.NotNull(chapter);
-         Assert.Equal("The Last Ferry", chapter.Title);
+         Assert.NotNull(resource);
+         Assert.Equal(book.Id, resource.BookId);
+         Assert.Equal(resourcePath, resource.ResourcePath);
+         Assert.Equal(contentType, resource.ContentType);
+         Assert.Equal(expectedContent, resource.Content);
          Assert.Single(await service.GetActiveLoansAsync(member.Id, token));
          Assert.Empty(await service.GetExpiryNoticesAsync(member.Id, token));
 
@@ -90,7 +102,7 @@ public class LoanExpiryTests
          Assert.Empty(await service.GetActiveLoansAsync(member.Id, token));
 
          var readError = await Assert.ThrowsAsync<LoanConflictException>(
-            () => service.GetChapterAsync(loan.Id, 1, member.Id, token));
+            () => reader.GetResourceAsync(loan.Id, member.Id, resourcePath, token));
          Assert.Equal("loan_not_active", readError.Code);
 
          var returnError = await Assert.ThrowsAsync<LoanConflictException>(

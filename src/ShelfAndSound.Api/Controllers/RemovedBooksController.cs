@@ -72,7 +72,6 @@ public class RemovedBooksController(
 
       await context.ReadingBookmarks.Where(b => b.BookId == id).ExecuteDeleteAsync(token);
       await context.BookEpubs.Where(e => e.BookId == id).ExecuteDeleteAsync(token);
-      await context.Chapters.Where(c => c.BookId == id).ExecuteDeleteAsync(token);
       await context.ExpiryNotices.Where(n => loans.Any(l => l.Id == n.LoanId)).ExecuteDeleteAsync(token);
       await loans.ExecuteDeleteAsync(token);
       context.Books.Remove(book);

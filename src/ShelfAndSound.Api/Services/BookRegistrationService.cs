@@ -77,9 +77,8 @@ public class BookRegistrationService : IBookRegistrationService
       // their original content and directory structure.
       var resources = extractor.Extract(book.Id, bookData);
 
-      // Preserve compatibility with existing chapter endpoints.
-      var chapters = EpubChapterImporter.ReadChapters(
-         book.Id, bookData);
+      // Validate the reading order before opening a database transaction.
+      EpubReadingOrderValidator.Validate(resources);
 
       // Preserve the complete original EPUB.
       var epub = new BookEpub
@@ -131,25 +130,7 @@ public class BookRegistrationService : IBookRegistrationService
             "Original EPUB saved in {ElapsedMs} ms.",
             timer.ElapsedMilliseconds);
 
-         // 3. Save chapters in smaller batches.
-         timer.Restart();
-
-         logger.LogInformation(
-            "Saving {ChapterCount} chapters.",
-            chapters.Count);
-
-         foreach (var batch in chapters.Chunk(5))
-         {
-            dbContext.Chapters.AddRange(batch);
-
-            await dbContext.SaveChangesAsync(cancellationToken);
-         }
-
-         logger.LogInformation(
-            "Chapters saved in {ElapsedMs} ms.",
-            timer.ElapsedMilliseconds);
-
-         // 4. Save individual book resources.
+         // 3. Save individual book resources.
          timer.Restart();
 
          logger.LogInformation(
@@ -165,15 +146,12 @@ public class BookRegistrationService : IBookRegistrationService
             "Resources saved in {ElapsedMs} ms.",
             timer.ElapsedMilliseconds);
 
-         // 5. Commit all database changes together.
+         // 4. Commit all database changes together.
          await transaction.CommitAsync(cancellationToken);
 
          logger.LogInformation(
-            "Successfully registered book {BookId}, " +
-            "with {ChapterCount} chapters and " +
-            "{ResourceCount} resources.",
+            "Successfully registered book {BookId} with {ResourceCount} resources.",
             book.Id,
-            chapters.Count,
             resources.Count);
       }
       catch (Exception ex)

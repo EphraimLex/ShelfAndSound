@@ -182,62 +182,6 @@ public class LoanService : ILoanService
          "This loan has already been returned or has expired.");
    }
 
-   public async Task<List<ChapterSummaryResponse>> GetChaptersAsync(
-      Guid loanId,
-      string memberId,
-      CancellationToken cancellationToken)
-   {
-      var result = await ActiveLoansForMember(memberId)
-         .Where(loan => loan.Id == loanId)
-         .Select(loan => new
-         {
-            Chapters = dbContext.Chapters
-               .Where(chapter => chapter.BookId == loan.BookId)
-               .OrderBy(chapter => chapter.ChapterNumber)
-               .Select(chapter => new ChapterSummaryResponse(
-                  chapter.ChapterNumber,
-                  chapter.Title))
-               .ToList()
-         })
-         .SingleOrDefaultAsync(cancellationToken);
-
-      if (result is null)
-      {
-         throw await GetReadingAccessExceptionAsync(loanId, memberId, cancellationToken);
-      }
-
-      return result.Chapters;
-   }
-
-   public async Task<ChapterDetailResponse?> GetChapterAsync(
-      Guid loanId,
-      int chapterNumber,
-      string memberId,
-      CancellationToken cancellationToken)
-   {
-      var result = await ActiveLoansForMember(memberId)
-         .Where(loan => loan.Id == loanId)
-         .Select(loan => new
-         {
-            Chapter = dbContext.Chapters
-               .Where(chapter => chapter.BookId == loan.BookId
-                  && chapter.ChapterNumber == chapterNumber)
-               .Select(chapter => new ChapterDetailResponse(
-                  chapter.ChapterNumber,
-                  chapter.Title,
-                  chapter.Text))
-               .FirstOrDefault()
-         })
-         .SingleOrDefaultAsync(cancellationToken);
-
-      if (result is null)
-      {
-         throw await GetReadingAccessExceptionAsync(loanId, memberId, cancellationToken);
-      }
-
-      return result.Chapter;
-   }
-
    // Verifies that the loan belongs to the member
    // and is still active.
    //

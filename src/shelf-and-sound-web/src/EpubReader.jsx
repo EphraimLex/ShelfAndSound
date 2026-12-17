@@ -86,6 +86,20 @@ function visibleBookmark(rendition) {
 
          const top = viewport.top - frame.top - 1
          const bottom = viewport.bottom - frame.top
+         // Keep the same point in a photograph when it spans the top edge.
+         // Also handle image-only sections without a usable text anchor.
+         let nextImage = null
+         for (const [index, image] of Array.from(doc.images).entries()) {
+            const rect = image.getBoundingClientRect()
+            if (!rect.width || !rect.height || rect.bottom <= top + 1 || rect.top >= bottom) continue
+            if (rect.top > top + 2) {
+               nextImage ??= `image-v1:${contents.sectionIndex}:${index}:0.000000`
+               continue
+            }
+            const fraction = Math.max(0, (top + 1 - rect.top) / rect.height)
+            return `image-v1:${contents.sectionIndex}:${index}:${fraction.toFixed(6)}`
+         }
+
          const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
          const range = doc.createRange()
          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -113,6 +127,7 @@ function visibleBookmark(rendition) {
             range.collapse(true)
             return contents.cfiFromRange(range)
          }
+         if (nextImage) return nextImage
       }
    } catch {
       // Use the standard EPUB location if frame access is unavailable.
@@ -134,7 +149,20 @@ async function alignBookmark(rendition, location, signal) {
          if (delay) await new Promise(resolve => setTimeout(resolve, delay))
          await new Promise(resolve => requestAnimationFrame(resolve))
          if (signal.aborted || interrupted || !container.isConnected) break
-         const range = rendition.getRange(location)
+         if (typeof location === 'object') {
+            const contents = rendition.getContents().find(item => item.sectionIndex === location.section)
+            const image = contents?.document.images[location.index]
+            const frame = contents?.document.defaultView.frameElement
+            if (!frame || !image?.complete || !image.naturalWidth) continue
+            const box = image.getBoundingClientRect()
+            const offset = frame.getBoundingClientRect().top + box.top + box.height * location.fraction
+               - container.getBoundingClientRect().top - container.clientTop
+            if (Math.abs(offset) > 1) container.scrollTop += offset
+            continue
+         }
+         const section = rendition.book.spine.get(location)?.index
+         const target = rendition.getContents().find(item => item.sectionIndex === section)
+         const range = target?.range(location) || rendition.getRange(location)
          if (!range) continue
          const doc = range.startContainer.ownerDocument
          const frame = doc.defaultView.frameElement
@@ -252,7 +280,7 @@ export default function EpubReader({ loan, onBack }) {
                book, host, signal, visibleBookmark, alignBookmark, size: fontSizeRef.current,
                onLocation(location) {
                   setHasLocation(location.ready)
-                  if (reader?.fixed) setPosition(location)
+                  setPosition(location)
                },
             })
             readerRef.current = reader
@@ -307,13 +335,15 @@ export default function EpubReader({ loan, onBack }) {
       }
    }
 
-   async function move(direction) {
+   async function move(direction, jump = false) {
       const session = sessionRef.current
       if (!session || moving) return
       setMoving(true)
       setError('')
       try {
-         await readerRef.current.move(direction)
+         setNotice('')
+         if (jump) await readerRef.current.jump(direction)
+         else await readerRef.current.move(direction)
       } catch {
          if (!session.signal.aborted) setError('Could not turn the page. Try again.')
       } finally {
@@ -425,17 +455,39 @@ export default function EpubReader({ loan, onBack }) {
 
                {phase === 'reading' && (
                   <>
-                     {fixed ? (
-                        <div className="ss-controls">
-                           <div className="ss-group" role="group" aria-label="Page navigation">
+                     <div className="ss-controls">
+                        <form className="ss-group flex-wrap" aria-label="Book navigation"
+                           onSubmit={event => {
+                              event.preventDefault()
+                              const field = event.currentTarget.elements.namedItem('destination')
+                              if (!field.value || !position || moving) return
+                              move(field.valueAsNumber, true)
+                              field.value = ''
+                           }}>
                            <button type="button" className="btn btn-outline-primary"
-                              disabled={moving || position?.first} onClick={() => move(-1)}>Previous</button>
-                           <span role="status">{position && (
-                              `${position.start}${position.end > position.start ? '–' + position.end : ''} / ${position.total}`
-                           )}</span>
+                              disabled={moving} onClick={() => move('first', true)}>First</button>
                            <button type="button" className="btn btn-outline-primary"
-                              disabled={moving || position?.last} onClick={() => move(1)}>Next</button>
-                           </div>
+                              disabled={!position || moving || position?.first} onClick={() => move(-1)}>Previous</button>
+                           <label htmlFor="ss-destination" className="text-nowrap">
+                              {fixed ? 'Page' : 'Section'}
+                           </label>
+                           <input id="ss-destination" name="destination" type="number" min="1"
+                              max={position?.total} required step="1" inputMode="numeric"
+                              className="form-control" style={{ width: '6.5rem', minHeight: 44 }}
+                              disabled={!position || moving} placeholder={position ? (position.end > position.start ? position.start + '–' + position.end : String(position.start)) : ''}
+                              title={fixed ? 'Enter a page number' : 'Enter a section number in EPUB reading order'} />
+                           <span className="text-nowrap" aria-label={position &&
+                              `Current ${fixed ? 'page' : 'section'} ${position.start} of ${position.total}`}>
+                              {position && `/ ${position.total}`}
+                           </span>
+                           <button type="submit" className="btn btn-outline-primary"
+                              disabled={!position || moving}>Go</button>
+                           <button type="button" className="btn btn-outline-primary"
+                              disabled={!position || moving || position?.last} onClick={() => move(1)}>Next</button>
+                           <button type="button" className="btn btn-outline-primary"
+                              disabled={moving} onClick={() => move('last', true)}>Last</button>
+                        </form>
+                        {fixed ? (
                            <div className="ss-group" role="group" aria-label="Page zoom">
                            <button type="button" className="btn btn-outline-secondary" aria-label="Zoom out"
                               disabled={zoom <= 100} onClick={() => changeZoom(zoom - 25)}>−</button>
@@ -444,9 +496,8 @@ export default function EpubReader({ loan, onBack }) {
                            <button type="button" className="btn btn-outline-secondary" aria-label="Zoom in"
                               disabled={zoom >= 300} onClick={() => changeZoom(zoom + 25)}>+</button>
                            </div>
-                        </div>
-                     ) : (
-                        <div className="ss-controls">
+                        ) : (
+                        <div className="ss-group">
                            <div
                               className="btn-group"
                               role="group"
@@ -481,7 +532,8 @@ export default function EpubReader({ loan, onBack }) {
                            </button>
 
                         </div>
-                     )}
+                        )}
+                     </div>
 
                      <button
                         type="button"

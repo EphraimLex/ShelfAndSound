@@ -250,6 +250,7 @@ public class BooksController : ControllerBase
          Author = request.Author.Trim(),
          AuthorSortName = request.AuthorSortName?.Trim(),
          Edition = request.Edition?.Trim(),
+         Publisher = string.IsNullOrWhiteSpace(request.Publisher) ? null : request.Publisher.Trim(),
          PublicationYear = publicationYear
       };
 
@@ -274,6 +275,7 @@ public class BooksController : ControllerBase
          book.Author,
          book.AuthorSortName,
          book.Edition,
+         book.Publisher,
          book.PublicationYear
       });
    }

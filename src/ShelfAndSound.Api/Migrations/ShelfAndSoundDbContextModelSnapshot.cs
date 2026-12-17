@@ -246,19 +246,11 @@ namespace ShelfAndSound.Api.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
-                    b.Property<string>("SeedKey")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("SeedKey")
-                        .IsUnique()
-                        .HasFilter("[SeedKey] IS NOT NULL");
 
                     b.ToTable("Books");
                 });
@@ -299,34 +291,6 @@ namespace ShelfAndSound.Api.Migrations
                     b.HasKey("BookId", "ResourcePath");
 
                     b.ToTable("BookResources");
-                });
-
-            modelBuilder.Entity("ShelfAndSound.Api.Models.Chapter", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("BookId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<int>("ChapterNumber")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Text")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("Title")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("BookId", "ChapterNumber")
-                        .IsUnique();
-
-                    b.ToTable("Chapters");
                 });
 
             modelBuilder.Entity("ShelfAndSound.Api.Models.ExpiryNotice", b =>
@@ -459,15 +423,6 @@ namespace ShelfAndSound.Api.Migrations
                 });
 
             modelBuilder.Entity("ShelfAndSound.Api.Models.BookResource", b =>
-                {
-                    b.HasOne("ShelfAndSound.Api.Models.Book", null)
-                        .WithMany()
-                        .HasForeignKey("BookId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("ShelfAndSound.Api.Models.Chapter", b =>
                 {
                     b.HasOne("ShelfAndSound.Api.Models.Book", null)
                         .WithMany()

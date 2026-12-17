@@ -46,7 +46,7 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
 
    function clearForm(form) {
       // Clear only the book inputs, leaving the selected source unchanged.
-      for (const name of ['title', 'author', 'authorSortName', 'edition', 'publicationYear', 'file', 'sourceUrl']) {
+      for (const name of ['title', 'author', 'authorSortName', 'edition', 'publisher', 'publicationYear', 'file', 'sourceUrl']) {
          const input = form.elements.namedItem(name)
          if (input) input.value = ''
       }
@@ -79,7 +79,7 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
 
       const form = event.currentTarget
       const data = new FormData(form)
-      for (const field of ['title', 'author', 'authorSortName', 'edition', 'publicationYear', 'sourceUrl']) {
+      for (const field of ['title', 'author', 'authorSortName', 'edition', 'publisher', 'publicationYear', 'sourceUrl']) {
          if (data.has(field)) data.set(field, data.get(field).trim())
       }
 
@@ -208,7 +208,11 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
                      <label htmlFor="book-edition" className="form-label">Edition (optional)</label>
                      <input id="book-edition" name="edition" className="form-control" />
                   </div>
-                  <div className="col-12">
+                  <div className="col-12 col-md-6">
+                     <label htmlFor="book-publisher" className="form-label">Publisher (optional)</label>
+                     <input id="book-publisher" name="publisher" maxLength={256} className="form-control" />
+                  </div>
+                  <div className="col-12 col-md-6">
                      <label htmlFor="book-year" className="form-label">Publication year (optional)</label>
                      <input id="book-year" name="publicationYear" type="number" min="1" max="9999"
                         step="1" inputMode="numeric" className="form-control" style={{ maxWidth: '12rem' }} />
@@ -278,6 +282,18 @@ export default function LibraryManagement({ onBookAdded, onAccessChecked }) {
                   </button>
                </div>
             </fieldset>
+
+            <div role="status" aria-atomic="true">
+               {saving && (
+                  <div className="d-flex align-items-center gap-2 mt-3">
+                     <span className="spinner-border spinner-border-sm flex-shrink-0" aria-hidden="true" />
+                     <span>
+                        Please wait while we register your book. Large or illustrated books can take a few minutes.
+                        Please keep this page open.
+                     </span>
+                  </div>
+               )}
+            </div>
 
             {error && <p role="alert" className="text-danger mt-2">{error}</p>}
             {notice && <p role="status" className="text-success mt-2">{notice}</p>}

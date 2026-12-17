@@ -47,23 +47,6 @@ public interface ILoanService
       CancellationToken cancellationToken);
 
    /// <summary>
-   /// Lists the chapters available through the member's active loan.
-   /// </summary>
-   Task<List<ChapterSummaryResponse>> GetChaptersAsync(
-      Guid loanId,
-      string memberId,
-      CancellationToken cancellationToken);
-
-   /// <summary>
-   /// Retrieves one chapter from the book covered by the member's active loan.
-   /// </summary>
-   Task<ChapterDetailResponse?> GetChapterAsync(
-      Guid loanId,
-      int chapterNumber,
-      string memberId,
-      CancellationToken cancellationToken);
-
-   /// <summary>
    /// Retrieves the original file for the book covered by the member's
    /// active loan. Returns null if the edition has no stored file.
    /// </summary>

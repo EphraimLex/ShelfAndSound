@@ -4,6 +4,7 @@
  * @property {boolean} fixed
  * @property {function(string=):Promise<void>} display
  * @property {function(number):Promise<void>} move
+ * @property {function(number|string):Promise<void>} jump
  * @property {function(number):void} setSize
  * @property {function():string|null} bookmark
  * @property {function():void} close
@@ -140,7 +141,16 @@ function createSession({ book, host, signal, onLocation }, rendition,
    const reader = {
       fixed, setSize,
       async display(location) {
-         await rendition.display(location || undefined)
+         // A photograph has no text offset. Open its spine entry first.
+         const match = !fixed && /^image-v1:(\d+):(\d+):(0\.\d+|1\.0+)$/.exec(location)
+         if (match) {
+            const [, section, index, fraction] = match.map(Number)
+            await rendition.display(section)
+            if (!signal.aborted) await align(rendition, { section, index, fraction }, signal)
+            return
+         }
+         const target = !fixed && location ? book.spine.get(location)?.index : undefined
+         await rendition.display(target ?? (location || undefined))
          if (align && location && !signal.aborted)
             await align(rendition, location, signal)
       },
@@ -148,6 +158,42 @@ function createSession({ book, host, signal, onLocation }, rendition,
          if (direction > 0) await rendition.next()
          else await rendition.prev()
          if (!signal.aborted) afterMove?.()
+      },
+      async jump(destination) {
+         const last = destination === 'last'
+         const section = last ? book.spine.last() : destination === 'first'
+            ? book.spine.first() : book.spine.get(destination - 1)
+         if (!section) throw new RangeError('Unknown reading position.')
+         await rendition.display(section.index)
+         if (signal.aborted) return
+         if (fixed) {
+            afterMove?.()
+            return
+         }
+
+         // Continuous scrolling can insert the preceding section after display.
+         // Follow the target frame while images load, unless the user takes over.
+         const container = rendition.manager.container
+         const events = ['wheel', 'touchstart', 'pointerdown', 'keydown']
+         let interrupted = false
+         const stop = () => { interrupted = true }
+         for (const event of events) window.addEventListener(event, stop, true)
+         try {
+            for (const delay of [0, 80, 180, 320, 420]) {
+               if (delay) await new Promise(resolve => setTimeout(resolve, delay))
+               await new Promise(resolve => requestAnimationFrame(resolve))
+               if (signal.aborted || interrupted || !container.isConnected) break
+               const target = rendition.getContents().find(item => item.sectionIndex === section.index)
+               const frame = target?.document.defaultView?.frameElement
+               if (!frame) continue
+               const box = frame.getBoundingClientRect()
+               const top = container.getBoundingClientRect().top + container.clientTop
+               const delta = (last ? box.bottom - container.clientHeight : box.top) - top
+               if (Math.abs(delta) > 1) container.scrollTop += delta
+            }
+         } finally {
+            for (const event of events) window.removeEventListener(event, stop, true)
+         }
       },
       bookmark() {
          return visible?.(rendition) || cfi

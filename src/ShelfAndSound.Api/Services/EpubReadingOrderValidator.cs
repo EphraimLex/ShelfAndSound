@@ -1,26 +1,29 @@
-﻿using System.IO.Compression;
 using System.Xml;
 using System.Xml.Linq;
 using ShelfAndSound.Api.Models;
 
 namespace ShelfAndSound.Api.Services;
 
-public static class EpubChapterImporter
+internal static class EpubReadingOrderValidator
 {
    private const long MaxXmlBytes = 8 * 1024 * 1024;
    private const long MaxTotalXmlBytes = 64 * 1024 * 1024;
 
-   public static List<Chapter> ReadChapters(Guid bookId, byte[] epubData)
+   public static void Validate(IReadOnlyList<BookResource> resources)
    {
-      using var stream = new MemoryStream(epubData, writable: false);
-      using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+      var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+      foreach (var resource in resources)
+      {
+         if (!files.TryAdd(resource.ResourcePath, resource.Content))
+            throw new InvalidDataException("Duplicate EPUB resource path.");
+      }
 
       long remainingBytes = MaxTotalXmlBytes;
 
       XDocument ReadXml(string path)
       {
-         var entry = archive.GetEntry(path)
-            ?? throw new InvalidDataException($"Missing EPUB entry: {path}");
+         if (!files.TryGetValue(path, out var entry))
+            throw new InvalidDataException($"Missing EPUB entry: {path}");
 
          if (entry.Length > MaxXmlBytes || entry.Length > remainingBytes)
             throw new InvalidDataException("The EPUB content is too large to import.");
@@ -34,7 +37,7 @@ public static class EpubChapterImporter
             MaxCharactersInDocument = MaxXmlBytes
          };
 
-         using var input = entry.Open();
+         using var input = new MemoryStream(entry, writable: false);
          using var reader = XmlReader.Create(input, settings);
          return XDocument.Load(reader);
       }
@@ -65,7 +68,7 @@ public static class EpubChapterImporter
             throw new InvalidDataException("The EPUB has an invalid manifest item ID.");
       }
 
-      var chapters = new List<Chapter>();
+      var hasReadableText = false;
       var packageUri = new Uri(new Uri("https://epub.invalid/"), packagePath);
 
       foreach (var reference in spine.Elements(opf + "itemref"))
@@ -88,7 +91,7 @@ public static class EpubChapterImporter
             throw new InvalidDataException("Invalid EPUB document path.");
          }
 
-         // Look up the document inside the ZIP. No network request is made.
+         // Resolve the extracted resource in memory. No network request is made.
          var path = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
          var document = ReadXml(path);
          var body = document.Root?.Element(xhtml + "body");
@@ -99,53 +102,15 @@ public static class EpubChapterImporter
             .Where(e => e.Name == xhtml + "script" || e.Name == xhtml + "style")
             .Remove();
 
-         var heading = body.Descendants().FirstOrDefault(e =>
-            e.Name == xhtml + "h1" || e.Name == xhtml + "h2");
-
-         var title = Clean(heading?.Value);
-         if (title.Length == 0)
-            title = Clean(document.Root?.Element(xhtml + "head")?
-               .Element(xhtml + "title")?.Value);
-
-         // Preserve paragraph boundaries and include text outside <p> elements.
-         foreach (var br in body.Descendants(xhtml + "br").ToList())
-            br.ReplaceWith(new XText("\n"));
-
-         foreach (var block in body.Descendants().Where(e =>
-            e.Name.LocalName is "p" or "div" or "section" or "li" or
-               "blockquote" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6"
-         ).ToList())
+         // Check every linear document, even after finding readable text.
+         if (!hasReadableText && body.DescendantNodes().OfType<XText>()
+            .Any(node => !string.IsNullOrWhiteSpace(node.Value)))
          {
-            block.AddFirst(new XText("\n\n"));
-            block.Add(new XText("\n\n"));
+            hasReadableText = true;
          }
-
-         var paragraphs = body.Value.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
-            .Select(Clean)
-            .Where(p => p.Length > 0);
-
-         var text = string.Join("\n\n", paragraphs);
-         if (text.Length == 0)
-            continue;
-
-         var number = chapters.Count + 1;
-         chapters.Add(new Chapter
-         {
-            Id = Guid.NewGuid(),
-            BookId = bookId,
-            ChapterNumber = number,
-            Title = title.Length > 0 ? title : $"Chapter {number}",
-            Text = text
-         });
       }
 
-      if (chapters.Count == 0)
+      if (!hasReadableText)
          throw new InvalidDataException("The EPUB contains no readable text documents.");
-
-      return chapters;
    }
-
-   private static string Clean(string? value) =>
-      string.Join(" ", (value ?? "").Split(
-         (char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

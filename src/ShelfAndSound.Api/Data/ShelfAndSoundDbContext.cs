@@ -19,7 +19,6 @@ public class ShelfAndSoundDbContext : IdentityDbContext<IdentityUser>
    public DbSet<BookEpub> BookEpubs => Set<BookEpub>();
    public DbSet<BookResource> BookResources => Set<BookResource>();
    public DbSet<Loan> Loans => Set<Loan>();
-   public DbSet<Chapter> Chapters => Set<Chapter>();
    public DbSet<ExpiryNotice> ExpiryNotices => Set<ExpiryNotice>();
    public DbSet<ReadingBookmark> ReadingBookmarks => Set<ReadingBookmark>();
 
@@ -28,22 +27,7 @@ public class ShelfAndSoundDbContext : IdentityDbContext<IdentityUser>
       // Apply the built-in Identity configuration for users and roles.
       base.OnModelCreating(modelBuilder);
 
-      // ---------------------------------------------------------
-      // Books
-      // ---------------------------------------------------------
-
-      var book = modelBuilder.Entity<Book>();
-
-      // The seed uses this key to find a sample book
-      // even after its title changes.
-      book.Property(b => b.SeedKey)
-         .HasMaxLength(64);
-
-      // Only books with a seed key participate in this unique index.
-      book.HasIndex(b => b.SeedKey)
-         .IsUnique()
-         .HasFilter("[SeedKey] IS NOT NULL");
-
+      
       // ---------------------------------------------------------
       // Original EPUB files
       // ---------------------------------------------------------
@@ -95,24 +79,7 @@ public class ShelfAndSoundDbContext : IdentityDbContext<IdentityUser>
          .HasForeignKey(r => r.BookId)
          .OnDelete(DeleteBehavior.Cascade);
 
-      // ---------------------------------------------------------
-      // Chapters
-      // ---------------------------------------------------------
-
-      var chapter = modelBuilder.Entity<Chapter>();
-
-      chapter.HasOne<Book>()
-         .WithMany()
-         .HasForeignKey(c => c.BookId);
-
-      // Chapter numbers must be unique within each book.
-      chapter.HasIndex(c => new
-      {
-         c.BookId,
-         c.ChapterNumber
-      })
-      .IsUnique();
-
+     
       // ---------------------------------------------------------
       // Expiry notices
       // ---------------------------------------------------------

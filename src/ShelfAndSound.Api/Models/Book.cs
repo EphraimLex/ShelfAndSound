@@ -5,10 +5,7 @@ public class Book
    // EF Core recognizes Id as the primary key by convention.
    public Guid Id { get; set; }
 
-   // The seed uses this key to recognize a sample book even after its title changes.
-   // Books added by librarians leave this property null.
-   public string? SeedKey { get; set; }
-
+   
    // Code that creates a Book must supply both its title and its author.
    public required string Title { get; set; }
    public required string Author { get; set; }
