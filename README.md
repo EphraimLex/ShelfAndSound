@@ -6,52 +6,55 @@
 
 - Git and the .NET 10 SDK
 - Node.js 22.13 or later in the 22.x series, or Node.js 24.x, with npm
-- SQL Server Express running as `localhost\SQLEXPRESS`, with permission to create databases using Windows authentication
-- Visual Studio’s SQL Server Object Explorer or SQL Server Management Studio to look up the librarian account
+- SQL Server Express running as `localhost\SQLEXPRESS` and a Windows account that can create databases
+- Visual Studio’s SQL Server Object Explorer or SQL Server Management Studio for the librarian account lookup
 
-Use two PowerShell windows. The first runs the API and the second runs the web application. Have a trusted EPUB ready to populate the empty catalogue.
+Use two PowerShell windows. The first runs the API and the second runs the React application. A new library starts empty. Have a trusted EPUB ready for the first loan.
 
 ### 1. Clone the repository
 
-Open PowerShell in a folder where you want to keep the project.
+In the first PowerShell window, open the folder where you want to keep the project and run these commands.
 
 ```powershell
 git clone https://github.com/EphraimLex/ShelfAndSound.git
 Set-Location ShelfAndSound
 ```
 
-Run the next step from the folder containing `ShelfAndSound.slnx`.
+The repository root contains `ShelfAndSound.slnx`. Keep this window open for the next two steps.
 
-### 2. Create the database and start the API
-
-Run these commands in the first PowerShell terminal. Stop any previous API instance using port 7065.
-
-Use a fresh development database for a first run. Confirm that SQL Server Express is running. The API reads `ConnectionStrings:DefaultConnection` from its configuration. The following PowerShell example uses a separate database named ShelfAndSoundDemo and applies only to the current terminal.
+### 2. Build the solution
 
 ```powershell
-$api = 'src/ShelfAndSound.Api'
-# Ignore a development librarian ID from another database during initial setup.
-$env:DevelopmentAccounts__LibrarianUserId = ' '
-$env:ASPNETCORE_ENVIRONMENT = 'Development'
-$env:ConnectionStrings__DefaultConnection = 'Server=localhost\SQLEXPRESS;Database=ShelfAndSoundDemo;Trusted_Connection=True;TrustServerCertificate=True'
 dotnet restore ShelfAndSound.slnx
 dotnet build ShelfAndSound.slnx
 dotnet dev-certs https --trust
 dotnet ef --version
 ```
 
-If the EF command is missing, install the matching major version with `dotnet tool install --global dotnet-ef --version "10.*"`. Use the same terminal for the migration and API commands so they target the same database.
+If `dotnet ef` is missing, install the EF Core 10 command-line tool.
 
 ```powershell
+dotnet tool install --global dotnet-ef --version "10.*"
+```
+
+### 3. Create the database and start the API
+
+Start SQL Server Express. The commands below use Windows authentication and a separate database named `ShelfAndSoundDemo`. They override the database connection for this PowerShell session. The blank librarian setting prevents an account ID from another database from interfering with the first launch.
+
+```powershell
+$api = 'src/ShelfAndSound.Api'
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:ConnectionStrings__DefaultConnection = 'Server=localhost\SQLEXPRESS;Database=ShelfAndSoundDemo;Trusted_Connection=True;TrustServerCertificate=True'
+$env:DevelopmentAccounts__LibrarianUserId = ' '
 dotnet ef database update --project $api --startup-project $api
 dotnet run --project $api --launch-profile https
 ```
 
-The API creates the Member and Librarian roles at startup. Verify that [the catalogue endpoint](https://localhost:7065/api/books) returns JSON. An empty array is valid for a new library.
+Open [the catalogue endpoint](https://localhost:7065/api/books). A new database should return an empty JSON array, `[]`. Leave the API running.
 
-### 3. Start the React client
+### 4. Start the web application
 
-Open a second PowerShell terminal at the repository root.
+Open the second PowerShell window in the repository root, beside `ShelfAndSound.slnx`.
 
 ```powershell
 Set-Location src/shelf-and-sound-web
@@ -59,12 +62,13 @@ npm ci
 npm run dev
 ```
 
-Open the Local URL printed by Vite. Its development proxy forwards `/api` requests to `https://localhost:7065`. If your API uses another port, update the proxy target in `vite.config.js`.
+Open the **Local** URL printed by Vite. Vite forwards requests under `/api` to the ASP.NET Core API.
 
-### 4. Create a development librarian
+### 5. Create a member and a librarian
 
-1. Use **Become a member** to register two separate test accounts. Sign out between registrations if necessary. Reserve one account for the librarian and sign out before assigning the role.
-2. In your SQL query window, select `ShelfAndSoundDemo`. Substitute the librarian’s registered email in this read-only query.
+Use **Become a member** to register two accounts with different email addresses. Keep one for borrowing and reserve the other for library management. Sign out before assigning the librarian role.
+
+In SQL Server Object Explorer or SQL Server Management Studio, open a query against `ShelfAndSoundDemo`. Replace the example address with the email you registered for the librarian.
 
 ```sql
 SELECT Id, Email
@@ -72,90 +76,109 @@ FROM dbo.AspNetUsers
 WHERE Email = N'librarian@example.com';
 ```
 
-3. Stop the API with Ctrl+C. In the first terminal, substitute the returned ID below, then restart the API.
+Copy the returned `Id`. In the first PowerShell window, stop the API with **Ctrl+C**. Replace the placeholder below with the copied ID and restart the API.
 
 ```powershell
 $env:DevelopmentAccounts__LibrarianUserId = '<registered-user-id>'
 dotnet run --project $api --launch-profile https
 ```
 
-4. Sign in again to receive the updated role. The PowerShell variable lasts for this terminal session. The role assignment stays in the database. Closing the terminal also clears the database override. Repeat the connection settings in step 2 to return to the same database.
+Sign in with the librarian account. **Manage library** should appear. The role assignment remains in SQL Server. When starting from a new PowerShell session, repeat the connection settings in step 3 to use the same demo database.
 
-### 5. Verify the installation
+### 6. Verify the first loan
 
-- As librarian, register an EPUB you have permission to use. Enter its title and author. Choose a local EPUB or a direct HTTPS EPUB link from standardebooks.org. A book information page is not a download link.
-- Sign in as the member, choose **Show all books**, borrow the title and open **My Loans**. Select **Read**, move to another passage and choose **Save my place**.
-- Go back, reopen the book and choose **Continue from saved place**. Check the passage, extend the loan once and verify the due date. Cancel a return and confirm the loan is still listed. Then confirm the return and check that the title leaves **My Loans**.
-- After all loans for the title end, sign in as librarian. Archive it, verify that it disappears from the catalogue and restore it without uploading the file again.
+1. As the librarian, register an EPUB you have permission to use. Supply the title and author, then upload the file or enter a direct HTTPS EPUB download link from `standardebooks.org`.
+2. Sign out and sign in as the member. Select **Show all books**, borrow the title and open **My Loans**.
+3. Select **Read**, move to a passage or photograph and select **Save my place**.
+4. Return to **My Loans**, reopen the book and select **Continue from saved place**. Check that the reader returns to the saved location.
+5. Extend the loan once and check that its due date advances by 30 days. Return the book and confirm that it leaves **My Loans** while remaining in the catalogue.
 
-## Features
+### Setup troubleshooting
 
-Shelf & Sound is a digital lending library for borrowing and reading EPUB books in a browser.
-
-| Role | Workflow |
+| Symptom | What to check |
 |---|---|
-| Visitor | Search by title or author, browse by first letter or show all available books. |
-| Member | Borrow for 30 days, extend once by 30 days from the original due date, read, save a place and confirm or cancel a return. |
-| Librarian | Import an EPUB from a file or a direct Standard Ebooks link, edit catalogue metadata, review active loans and manage archived books. |
+| SQL Server connection fails | Check the instance name, the SQL Server service and the Windows account’s database permissions. |
+| The API cannot find the librarian | Use the blank override in step 3, then look up the account in the same database used by the API. |
+| The catalogue is empty after a restart | Check the connection string. The demo uses `ShelfAndSoundDemo`. The development default is `ShelfAndSoundDb`. |
+| The browser cannot load the catalogue | Check that the API responds on port 7065 and that the proxy target in `vite.config.js` matches it. |
+| A book link returns HTML | Use the direct EPUB download link or download the book and upload the file. |
 
-Returning a book early allows immediate reborrowing. After expiry, the same member must wait one calendar month to borrow that title again.
+## Using Shelf & Sound
 
-**Move to archive** hides a book while preserving its content and reading history. An active loan blocks archiving. **View archive** lets a librarian select books and choose **Restore to catalogue**. **Delete permanently** applies to one archived book after confirmation and cannot be undone.
+Shelf & Sound is a digital lending library for reading EPUB books in a browser. Visitors can search the catalogue without an account. Members can borrow books and save their place. Librarians maintain the collection and review active loans.
 
-## Architecture
+### Lending and archiving
 
-The React client uses Vite, Bootstrap and epub.js. The ASP.NET Core API uses Identity, Entity Framework Core and SQL Server. Constructor injection supplies server services. In React, `ReaderProvider` supplies the reader factory through context. It selects a fresh reader session from the EPUB package metadata.
-
-React loads the reader through `lazy` and `Suspense` when a member selects **Read**. Visitors can browse the catalogue without downloading the EPUB reader.
-
-SQL Server stores catalogue metadata in `Books`, the original EPUB in `BookEpubs` and individual files in `BookResources`. Registration validates the reading order and saves the book, EPUB and resources in one transaction. `Loans`, `ExpiryNotices` and `ReadingBookmarks` hold member activity. ASP.NET Core Identity manages users and roles in seven tables.
-
-### Database design
-
-The database has six library tables, seven ASP.NET Core Identity tables and one EF Core migration tracking table. A loan records one borrowing period. A bookmark belongs to a member and a book, so the member can resume the same edition after borrowing it again.
-
-- [Domain model, UML symbols and reading workflow](docs/CurrentArchitecture.md)
-- [SQL Server diagrams, keys and relationships](docs/DatabaseDesign.md)
-
-### Authentication, authorization and roles
-
-ASP.NET Core Identity authenticates the user and issues a sign-in cookie. The API checks roles for protected operations. Visitors can search without signing in. Members can manage their own loans. Librarians can manage the collection and view active loans. To read a book, the signed-in member must own an active loan for that book.
-
-[Follow a sign-in, compare permissions and test access decisions](docs/AccessControl.md)
+- **Borrowing.** A loan lasts 30 days. A member can extend it once for another 30 days from the original due date. Different members can borrow the same edition at the same time.
+- **Returning and expiry.** An early return allows immediate reborrowing. After expiry, the same member must wait one calendar month to borrow that title again.
+- **Archiving.** An active loan prevents archiving. Archiving hides the edition while preserving its content and loan history. A librarian can restore it. Permanent deletion requires an archived book and confirmation, and removes its content and loan history.
 
 ### Reading controls
 
-| Layout | Example | Reading controls |
+| Control | Reflowable EPUB | Fixed-layout EPUB |
 |---|---|---|
-| Reflowable | The Time Machine | Scroll or move one screen at a time. Change text size or jump to a section. |
-| Fixed layout | Hubble Focus | Jump to a page, turn pages, zoom or view facing pages when space permits. |
+| Previous and Next | Move one screen at a time. Scroll to adjust the view. | Turn pages or facing-page spreads. |
+| First and Last | Jump to the beginning or end of the book. | Jump to the first or last page. |
+| Go | Enter a section number. A section can span several screens. | Enter a page number. |
+| Size | Resize the text. Lines wrap to fit the screen. | Zoom the entire page, including images. |
 
-Use **First** and **Last** to jump to either end. Enter a number and press **Go** to navigate directly. Section numbers follow the EPUB reading order and can span several screens.
+**Save my place** stores a location for the member and edition. A bookmark can follow the reader to another device. Fixed-layout zoom stays in the current browser.
 
-The browser normally requests original EPUB resources as needed. The API checks loan access and stores the member’s reading location for each book. Fixed-layout zoom is kept in the current browser for that loan. The bookmark can therefore follow the member to another device while the zoom may differ.
+## Application architecture
 
-## Automated tests and frontend checks
+The React client uses Vite and Bootstrap. Selecting **Read** loads the reader through React lazy loading and Suspense. The reader factory selects a layout strategy from the EPUB metadata. epub.js displays the publication using its original resources.
 
-Stop both development servers with Ctrl+C. Run the following in a fresh PowerShell terminal at the repository root. The integration tests use a local SQLEXPRESS instance and create and delete their own uniquely named test databases. The test account needs permission to perform those operations. The frontend build runs separately from the .NET solution.
+The ASP.NET Core Web API uses dependency injection for lending, validation and storage services. Entity Framework Core maps the application and Identity data to SQL Server.
+
+[Domain model and reading workflow](docs/CurrentArchitecture.md) · [UML symbol guide](docs/CurrentArchitecture.md#how-to-read-the-domain-diagram)
+
+### Database design
+
+The database contains 14 tables. Six store library data, seven support ASP.NET Core Identity and one tracks EF Core migrations.
+
+| Tables | Design decision |
+|---|---|
+| `Books`, `BookEpubs`, `BookResources` | Store catalogue details separately from binary content. A search can return titles without retrieving an entire EPUB. Registration saves the edition, original file and extracted resources in one transaction. |
+| `Loans`, `ExpiryNotices` | Each borrowing period has its own ID. Using that ID as the notice’s primary key allows at most one expiry notice per loan. |
+| `ReadingBookmarks` | The combined member and book IDs identify one saved place per reader and edition, even across separate loans. |
+
+[Catalogue diagram](docs/DatabaseDesign.md#1-catalogue-and-epub-storage) · [Lending diagram](docs/DatabaseDesign.md#2-lending-and-reading) · [Identity diagram](docs/DatabaseDesign.md#3-identity-and-role-membership)
+
+### How to read the diagrams
+
+The domain model uses UML. A filled diamond marks the owner of a part. The two diamonds beside `Book` represent separate relationships with the original file and the extracted resources. A plain line shows an association. Read the number beside the class you are counting. For example, each loan refers to `1` book, and a book can appear in `0..*` loans.
+
+The database diagrams use crow’s foot notation. A circle means zero, a bar means one and a fork means many. Two bars mean exactly one. A circle and a fork mean zero or many. A solid line means the parent key forms part of the child’s primary key. A dashed line means the child has an independent primary key.
+
+[Illustrated guide to circles, bars and forks](docs/DatabaseDesign.md#what-the-symbols-mean) · [Solid and dashed lines](docs/DatabaseDesign.md#why-some-lines-are-dashed)
+
+### Authentication, authorization and roles
+
+**Authentication** establishes who is signed in. ASP.NET Core Identity verifies the credentials and issues a sign-in cookie. The browser sends the cookie with subsequent requests.
+
+**Authorization** determines what that account may do. The API checks roles and, for reading requests, verifies that the signed-in member owns the loan, has not returned the book and is still before the due time.
+
+| Access level | Permissions |
+|---|---|
+| Visitor | Browse and search anonymously. Visitor is not a stored role. |
+| Member | Borrow, extend and return personal loans. Read and save bookmarks through an active loan. |
+| Librarian | Register books, edit metadata, view active loans and manage the archive. The development librarian also retains the Member role. |
+
+For example, a librarian can see who borrowed a book. That permission alone does not grant access to the borrower’s saved place.
+
+[Sign-in diagram, role assignments and access decisions](docs/AccessControl.md)
+
+## Tests and quality checks
+
+Run these checks from the repository root with the development servers stopped. The integration tests create and delete their own temporary databases on `localhost\SQLEXPRESS`. They cover loan expiry, reborrowing and concurrent renewal requests.
 
 ```powershell
 dotnet test ShelfAndSound.slnx
 Push-Location src/shelf-and-sound-web
-npm ci
-npm run build
 npm run lint
+npm run build
 Pop-Location
 ```
-
-## Troubleshooting
-
-| Symptom | What to check |
-|---|---|
-| The API cannot connect to SQL Server | Verify the SQLEXPRESS service is running and that the Windows account can create the demo database. |
-| The development librarian cannot be found | Reapply the environment settings from step 2 and use the ID from the same demo database in step 4. |
-| Books disappear after restarting | Reapply the demo connection string in the API terminal. The default development database is `ShelfAndSoundDb`. |
-| The catalogue request fails | Check the API URL in step 2 and the proxy target in `vite.config.js`. |
-| A link returns an HTML page | Download the EPUB locally and use the file upload option. |
 
 ## Author
 
