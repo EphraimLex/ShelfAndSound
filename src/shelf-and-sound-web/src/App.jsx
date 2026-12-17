@@ -1,8 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import BookEditor from './BookEditor.jsx'
-import EpubReader from './EpubReader.jsx'
 import ReaderAccount from './ReaderAccount.jsx'
 import LibraryManagement from './LibraryManagement.jsx'
+
+// Keep epub.js and its dependencies out of the initial catalogue download.
+const LazyReader = lazy(() => import('./ReaderEntry.jsx').catch(() => ({
+   default: ReaderLoadError,
+})))
+
+function ReaderLoadError({ onBack }) {
+   return (
+      <div role="alert" className="alert alert-warning">
+         <p>The reader could not load. Check your connection and reload the page to try again.</p>
+         <button type="button" className="btn btn-outline-secondary" onClick={onBack}>
+            Back to My Loans
+         </button>
+      </div>
+   )
+}
 
 // Display dates in the reader's local time zone.
 const dateFormatter = new Intl.DateTimeFormat('en-GB', {
@@ -973,13 +988,15 @@ function CatalogueResultsAndLoans({ books, reader, onEdited, isVisitor, filterLa
 
    if (readingLoan) {
       return (
-         <EpubReader
-            loan={readingLoan}
-            onBack={() => {
-               setReadingLoan(null)
-               refreshLoans()
-            }}
-         />
+         <Suspense fallback={<p role="status" className="my-3">Loading the reader…</p>}>
+            <LazyReader
+               loan={readingLoan}
+               onBack={() => {
+                  setReadingLoan(null)
+                  refreshLoans()
+               }}
+            />
+         </Suspense>
       )
    }
 
