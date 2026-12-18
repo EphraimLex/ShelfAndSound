@@ -64,6 +64,14 @@ npm run dev
 
 Open the **Local** URL printed by Vite. Vite forwards requests under `/api` to the ASP.NET Core API.
 
+#### Open the project presentation
+
+With Vite running, open [the presentation](http://localhost:5173/presentation/) in a second tab and keep [the library](http://localhost:5173/) open for the live demo. If Vite uses another port, append `/presentation/` to the **Local** URL from step 4.
+
+Use the left and right arrow keys to change slides, **F** to toggle fullscreen and **N** to show or hide speaker notes.
+
+You can also open [the HTML file](src/shelf-and-sound-web/public/presentation/index.html) directly from a local copy of the repository without starting the API, database or Vite.
+
 ### 5. Create a member and a librarian
 
 Use **Become a member** to register two accounts with different email addresses. Keep one for borrowing and reserve the other for library management. Sign out before assigning the librarian role.

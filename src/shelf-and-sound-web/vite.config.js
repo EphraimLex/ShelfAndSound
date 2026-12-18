@@ -1,8 +1,28 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+// Resolve the presentation before Vite falls back to the React app.
+function servePresentation(server) {
+  server.middlewares.use((req, res, next) => {
+    const path = req.url?.split('?')[0]
+    if (path === '/presentation' || path === '/presentation/') {
+      res.writeHead(302, { Location: '/presentation/index.html' })
+      res.end()
+      return
+    }
+    next()
+  })
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'presentation',
+      configureServer: servePresentation,
+      configurePreviewServer: servePresentation,
+    },
+  ],
   server: {
     proxy: {
       '/api': {
